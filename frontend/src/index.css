@@ -1,48 +1,105 @@
+@import "@fontsource/barlow/latin-500.css";
+@import "@fontsource/barlow/latin-700.css";
+@import "@fontsource/barlow/latin-ext-500.css";
+@import "@fontsource/barlow/latin-ext-700.css";
+@import "@fontsource/stardos-stencil/latin-700.css";
+
 :root {
-  font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
-  font-weight: 400;
+  /* An enamelled bomb casing, manila case files, and six live wires. */
+  --casing-deep: #14302a;
+  --casing: #1f463d;
+  --casing-raised: #2b5a4e;
+  --casing-edge: #4b7f70;
+  --manila: #ecd9a6;
+  --manila-dark: #cdb478;
+  --ink: #1c2521;
+  --paper-text: #f6efda;
+  --muted-text: #b9cfc3;
+  --lamp: #ffb52e;
+  --alarm: #e8452c;
 
-  color-scheme: light dark;
+  --wire-green: #3fd46b;
+  --wire-orange: #ff8a2b;
+  --wire-pink: #ff6fd8;
+  --wire-yellow: #ffe04a;
+  --wire-blue: #46b8ff;
+  --wire-red: #ff4a4a;
 
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  --display: "Stardos Stencil", Georgia, serif;
+
+  font-family: "Barlow", "Segoe UI", sans-serif;
+  font-weight: 500;
+  font-size: 100%;
+  line-height: 1.4;
+  color: var(--paper-text);
+  background: var(--casing-deep);
+  color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
 }
 
-/* Reset and base styles */
 *,
 *::before,
 *::after {
   box-sizing: border-box;
 }
 
-html {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-  overflow-x: hidden;
-}
-
 body {
   margin: 0;
-  padding: 0;
-  width: 100%;
-  min-height: 100vh;
-  overflow-x: hidden;
+  background: var(--casing-deep);
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-/* Remove default Vite styles that conflict with our design */
-h1 {
+h1,
+h2,
+h3,
+p,
+ul,
+ol {
   margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2 {
+  font-family: var(--display);
+  font-weight: 700;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
 }
 
 button {
-  font-family: inherit;
   cursor: pointer;
+  touch-action: manipulation;
 }
+
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 3px solid var(--lamp);
+  outline-offset: 2px;
+}
+
+.wire-green { --wire: var(--wire-green); }
+.wire-orange { --wire: var(--wire-orange); }
+.wire-pink { --wire: var(--wire-pink); }
+.wire-yellow { --wire: var(--wire-yellow); }
+.wire-blue { --wire: var(--wire-blue); }
+.wire-red { --wire: var(--wire-red); }
+.wire-defuse { --wire: var(--paper-text); }
 
 @media (prefers-reduced-motion: reduce) {
   *,

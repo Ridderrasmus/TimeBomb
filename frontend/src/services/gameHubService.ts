@@ -1,4 +1,4 @@
-import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
+import { HubConnectionBuilder, HubConnectionState, LogLevel } from "@microsoft/signalr";
 
 import type {
   LobbyStateDto,
@@ -8,64 +8,119 @@ import type {
 
 interface ConnectOptions {
   onLobbyStateUpdated: (state: LobbyStateDto) => void;
-  onConnectError: () => void;
-  onReconnectError: () => void;
-  onReconnected: () => Promise<void> | void;
+  /** The connection dropped. The service keeps retrying until it succeeds or is disconnected. */
+  onDisconnected: () => void;
+  /** Connected and joined, for the first time or again. */
+  onConnected: () => Promise<void> | void;
+  /** The server no longer knows this lobby. */
+  onLobbyClosed: () => void;
 }
+
+const MAX_RETRY_DELAY_MS = 3000;
+const ALIVE_CHECK_MS = 2500;
+
+const retryDelay = (attempt: number) =>
+  attempt === 0 ? 0 : Math.min(400 * 2 ** attempt, MAX_RETRY_DELAY_MS);
+
+const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
 export class GameHubService {
   private connection: ReturnType<HubConnectionBuilder["build"]> | null = null;
-  private lobbyCode: string | null = null;
 
+  /** Call once per service instance; create a new instance for another lobby. */
   async connect(lobbyCode: string, options: ConnectOptions) {
-    await this.disconnect();
-
-    this.lobbyCode = lobbyCode;
     const connection = new HubConnectionBuilder()
       .withUrl("/hubs/game")
-      .withAutomaticReconnect()
+      // Never give up: a locked phone can be away for minutes.
+      .withAutomaticReconnect({
+        nextRetryDelayInMilliseconds: ({ previousRetryCount }) => retryDelay(previousRetryCount),
+      })
       .configureLogging(LogLevel.Warning)
       .build();
 
     this.connection = connection;
 
-    connection.on("LobbyStateUpdated", (state: LobbyStateDto) => {
-      options.onLobbyStateUpdated(state);
-    });
-
-    connection.onreconnected(async () => {
+    const joinChannel = async () => {
       try {
-        if (!this.lobbyCode) {
+        await connection.invoke("JoinLobbyChannel", lobbyCode);
+      } catch {
+        // If the connection is still up, the server itself refused: the lobby is gone.
+        if (this.connection === connection && connection.state === HubConnectionState.Connected) {
+          options.onLobbyClosed();
+        }
+        return;
+      }
+
+      if (this.connection === connection) {
+        await options.onConnected();
+      }
+    };
+
+    const startUntilConnected = async () => {
+      for (let attempt = 0; this.connection === connection; attempt += 1) {
+        await wait(retryDelay(attempt));
+        if (this.connection !== connection) {
           return;
         }
 
-        await connection.invoke("JoinLobbyChannel", this.lobbyCode);
-        await options.onReconnected();
-      } catch {
-        options.onReconnectError();
+        try {
+          await connection.start();
+        } catch {
+          options.onDisconnected();
+          continue;
+        }
+
+        await joinChannel();
+        return;
+      }
+    };
+
+    connection.on("LobbyStateUpdated", options.onLobbyStateUpdated);
+    connection.on("LobbyDeleted", options.onLobbyClosed);
+    connection.onreconnecting(() => options.onDisconnected());
+    connection.onreconnected(() => joinChannel());
+    connection.onclose(() => {
+      if (this.connection === connection) {
+        options.onDisconnected();
+        void startUntilConnected();
       }
     });
 
-    try {
-      await connection.start();
-      await connection.invoke("JoinLobbyChannel", lobbyCode);
-    } catch {
-      options.onConnectError();
-      throw new Error("Unable to connect to game server.");
+    await startUntilConnected();
+  }
+
+  /**
+   * After a phone wakes up, its socket can look open while being dead. Ask for fresh state,
+   * and restart the connection if no answer comes back quickly.
+   */
+  async ensureAlive(lobbyCode: string) {
+    const connection = this.connection;
+    if (connection?.state !== HubConnectionState.Connected) {
+      return;
+    }
+
+    const answered = await Promise.race([
+      connection.invoke("RequestLobbyState", lobbyCode).then(
+        () => true,
+        () => false,
+      ),
+      wait(ALIVE_CHECK_MS).then(() => false),
+    ]);
+
+    if (!answered && this.connection === connection) {
+      await connection.stop();
     }
   }
 
   async disconnect() {
-    if (!this.connection) {
-      this.lobbyCode = null;
+    const connection = this.connection;
+    this.connection = null;
+    if (!connection) {
       return;
     }
 
-    const connection = this.connection;
-    this.connection = null;
-    this.lobbyCode = null;
-
     connection.off("LobbyStateUpdated");
+    connection.off("LobbyDeleted");
     await connection.stop();
   }
 

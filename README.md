@@ -23,7 +23,21 @@ The project provides a multiplayer social-deduction game flow with a real-time l
 - npm
 - Aspire CLI (`aspire --version`)
 
-## Quick start (recommended)
+## Play at a party
+
+One computer shows the game to everyone, and each player joins from their own phone.
+
+1. On Windows, double-click `play.cmd` (or run `./play.ps1`). It builds the game and opens it in your browser.
+2. Choose **Big screen** and put it on the TV.
+3. Everyone on the same Wi-Fi scans the QR code. You need 4 to 6 players.
+4. Start from the big screen, or from the phone of whoever joined first.
+
+If phones can't connect, allow the app through the firewall on private networks, and check that the
+Wi-Fi is not a guest network that keeps devices apart. The computer needs .NET SDK 10+ and Node.js 20+.
+
+A player who closes their tab can scan the code again and enter the same name to get their seat back.
+
+## Development quick start (recommended)
 
 From the repository root:
 

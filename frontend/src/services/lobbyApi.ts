@@ -25,7 +25,7 @@ export interface UpsertLobbyRequest {
 }
 
 export const lobbyApi = {
-  async createLobby(request: UpsertLobbyRequest & { lobbyName: string }) {
+  async createLobby(request: UpsertLobbyRequest & { lobbyName: string; asScreen?: boolean }) {
     const response = await fetch("/api/lobby", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -45,6 +45,13 @@ export const lobbyApi = {
 
     await ensureSuccess(response);
     return (await response.json()) as LobbyResponse;
+  },
+
+  /** Addresses on the local network where phones may reach this server, most likely first. */
+  async getHostAddresses() {
+    const response = await fetch("/api/host/addresses");
+    await ensureSuccess(response);
+    return (await response.json()) as string[];
   },
 
   async saveRules(lobbyCode: string, playerId: string, draft: RulesDraft) {

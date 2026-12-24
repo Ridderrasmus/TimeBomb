@@ -1,27 +1,22 @@
-import { useEffect, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useState } from "react";
 
-import type {
-  LobbyStateName,
-  PlayerSummary,
-  RulesDraft,
-  WireColor,
-} from "../types/game";
-import { GameLobbyUi } from "./GameLobbyUi";
+import type { PlayerSummary, RulesDraft, WireColor } from "../types/game";
+import { copyText } from "../utils/device";
+import { describePlayersNeeded, describeStartBlocker } from "../utils/lobbyStatus";
+import { GameOptions } from "./GameOptions";
+import { RulesSheet } from "./RulesSheet";
 
 export interface LobbyScreenProps {
-  lobbyName: string;
   lobbyCode: string;
-  lobbyState: LobbyStateName;
-  creatorName: string;
   players: PlayerSummary[];
   currentPlayerId: string;
+  creatorId: string;
+  isScreenHosted: boolean;
   rulesDraft: RulesDraft | null;
   isCreator: boolean;
+  canRunGame: boolean;
   busy: boolean;
   hubReady: boolean;
-  myTeam?: "Sherlock" | "Moriarty" | null;
   requiredColorCount: number;
   selectedColorCount: number;
   allWireColors: WireColor[];
@@ -36,17 +31,16 @@ export interface LobbyScreenProps {
 }
 
 export function LobbyScreen({
-  lobbyName,
   lobbyCode,
-  lobbyState,
-  creatorName,
   players,
   currentPlayerId,
+  creatorId,
+  isScreenHosted,
   rulesDraft,
   isCreator,
+  canRunGame,
   busy,
   hubReady,
-  myTeam,
   requiredColorCount,
   selectedColorCount,
   allWireColors,
@@ -59,233 +53,123 @@ export function LobbyScreen({
   onDebugSpawnPlayers,
   error,
 }: LobbyScreenProps) {
-  const [inviteCopyStatus, setInviteCopyStatus] = useState<
-    "idle" | "copied" | "failed"
-  >("idle");
-  const [isRulesDrawerOpen, setIsRulesDrawerOpen] = useState(false);
-  const [rulesMarkdown, setRulesMarkdown] = useState<string | null>(null);
-  const [rulesMarkdownLoading, setRulesMarkdownLoading] = useState(false);
-  const [rulesMarkdownError, setRulesMarkdownError] = useState<string | null>(null);
-  const rulesVariantSlug = rulesDraft?.variant.toLowerCase();
-  const rulesMarkdownPath = rulesVariantSlug
-    ? `/rules/${rulesVariantSlug}-game-rules.md`
-    : null;
-
-  useEffect(() => {
-    setRulesMarkdown(null);
-    setRulesMarkdownError(null);
-  }, [rulesVariantSlug]);
-
-  useEffect(() => {
-    if (!isRulesDrawerOpen || !rulesMarkdownPath) {
-      return;
-    }
-
-    const controller = new AbortController();
-    setRulesMarkdownLoading(true);
-    setRulesMarkdownError(null);
-
-    fetch(rulesMarkdownPath, { cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error("Unable to load rules document.");
-        }
-
-        return response.text();
-      })
-      .then((markdownText) => {
-        setRulesMarkdown(markdownText);
-      })
-      .catch((loadError) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-
-        setRulesMarkdownError(
-          loadError instanceof Error
-            ? loadError.message
-            : "Unable to load rules document.",
-        );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setRulesMarkdownLoading(false);
-        }
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [isRulesDrawerOpen, rulesMarkdownPath]);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [isRulesOpen, setIsRulesOpen] = useState(false);
+  const starterId = isScreenHosted ? players[0]?.id : creatorId;
+  const starterName = players.find((player) => player.id === starterId)?.name ?? "the host";
+  const playersNeeded = describePlayersNeeded(players.length);
+  const startBlocker = describeStartBlocker(players.length, rulesDraft);
 
   const copyInviteLink = async () => {
-    const inviteUrl = new URL(window.location.href);
-    inviteUrl.searchParams.delete("mode");
+    const inviteUrl = new URL(window.location.origin);
     inviteUrl.searchParams.set("join", lobbyCode);
 
     try {
-      await navigator.clipboard.writeText(inviteUrl.toString());
-      setInviteCopyStatus("copied");
-      window.setTimeout(() => {
-        setInviteCopyStatus("idle");
-      }, 1600);
+      await copyText(inviteUrl.toString());
+      setCopyState("copied");
     } catch {
-      setInviteCopyStatus("failed");
+      setCopyState("failed");
     }
+    window.setTimeout(() => setCopyState("idle"), 1800);
   };
 
   return (
-    <>
-      {lobbyState === "Lobby" && rulesDraft && (
-        <>
-          {!isRulesDrawerOpen && (
-            <button
-              type="button"
-              className="mode-button lobby-side-rules-toggle"
-              onClick={() => setIsRulesDrawerOpen(true)}
-            >
-              Game rules
-            </button>
-          )}
-          {isRulesDrawerOpen && (
-            <aside className="lobby-side-rules-panel" aria-label="Game rules">
-              <div className="result lobby-side-rules-content">
-                <button
-                  type="button"
-                  className="mode-button lobby-side-rules-close"
-                  onClick={() => setIsRulesDrawerOpen(false)}
-                >
-                  Close
-                </button>
-                <div className="lobby-side-rules-markdown" aria-label="Rules markdown">
-                  {rulesMarkdownLoading ? (
-                    "Loading rules markdown..."
-                  ) : rulesMarkdownError ? (
-                    rulesMarkdownError
-                  ) : (
-                    <Markdown remarkPlugins={[remarkGfm]}>{rulesMarkdown ?? ""}</Markdown>
-                  )}
-                </div>
-              </div>
-            </aside>
-          )}
-        </>
-      )}
-
-      <main className="card lobby-card" aria-label="Lobby screen">
-        <div className="lobby-header-row">
-        <h1>{lobbyName}</h1>
-        {showDebugSpawnButton && onDebugSpawnPlayers && (
-          <button
-            type="button"
-            className="lobby-debug-button"
-            onClick={onDebugSpawnPlayers}
-            disabled={busy}
-            title="Add debug users"
-          >
-            Add debug users
-          </button>
-        )}
-      </div>
-      <div className="subtle lobby-meta lobby-code-meta">
+    <main className="lobby" aria-label="Lobby">
+      <header className="lobby-header">
+        <h1>You're in</h1>
         <p>
-          <strong>Lobby code:</strong> {lobbyCode}
+          Code <strong className="code">{lobbyCode}</strong>
         </p>
-        <button
-          type="button"
-          className="mode-button lobby-copy-button"
-          onClick={() => {
-            void copyInviteLink();
-          }}
-          aria-label="Copy invite link"
-          title={
-            inviteCopyStatus === "copied"
-              ? "Invite link copied"
-              : inviteCopyStatus === "failed"
-                ? "Copy failed"
-                : "Copy invite link"
-          }
-        >
-          {inviteCopyStatus === "copied" ? (
-            <svg
-              viewBox="0 0 20 20"
-              width="16"
-              height="16"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path
-                d="M16.7 5.3a1 1 0 0 1 0 1.4l-8 8a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.4L8 12.6l7.3-7.3a1 1 0 0 1 1.4 0Z"
-                fill="currentColor"
-              />
-            </svg>
-          ) : (
-            <svg
-              viewBox="0 0 20 20"
-              width="16"
-              height="16"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path
-                d="M7 3a2 2 0 0 0-2 2v1H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-1h1a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2H7Zm0 2h7v8h-1V8a2 2 0 0 0-2-2H7V5Zm4 3v8H4V8h7Z"
-                fill="currentColor"
-              />
-            </svg>
-          )}
-        </button>
-      </div>
-      <p className="subtle lobby-meta">
-        <strong>State:</strong> {lobbyState}
-      </p>
-      <p className="subtle lobby-meta">
-        <strong>Creator:</strong> {creatorName}
-      </p>
+      </header>
+
+      <ul className="seat-list">
+        {players.map((player) => (
+          <li key={player.id} className="seat">
+            <span className="seat-name">
+              {player.name}
+              {player.id === currentPlayerId && " (you)"}
+            </span>
+            {isCreator && player.id !== currentPlayerId && (
+              <button
+                type="button"
+                className="button button-quiet"
+                disabled={busy}
+                onClick={() => onKickPlayer(player.id)}
+                aria-label={`Remove ${player.name}`}
+              >
+                Remove
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {isCreator && rulesDraft && (
+        <GameOptions
+          rulesDraft={rulesDraft}
+          disabled={busy}
+          requiredColorCount={requiredColorCount}
+          selectedColorCount={selectedColorCount}
+          allWireColors={allWireColors}
+          onRulesDraftChange={onRulesDraftChange}
+          onToggleSelectedBombColor={onToggleSelectedBombColor}
+        />
+      )}
 
       {!hubReady && (
-        <p className="subtle lobby-meta">Connecting to game channel...</p>
+        <p className="notice" role="status">
+          Connecting…
+        </p>
       )}
-
-      {myTeam && (
-        <section className="result team-panel">
-          <p>
-            <strong>Your team:</strong> {myTeam}
-          </p>
-        </section>
-      )}
-
-      <GameLobbyUi
-        lobbyState={lobbyState}
-        players={players}
-        currentPlayerId={currentPlayerId}
-        rulesDraft={rulesDraft}
-        isCreator={isCreator}
-        busy={busy}
-        hubReady={hubReady}
-        requiredColorCount={requiredColorCount}
-        selectedColorCount={selectedColorCount}
-        allWireColors={allWireColors}
-        onRulesDraftChange={onRulesDraftChange}
-        onToggleSelectedBombColor={onToggleSelectedBombColor}
-        onKickPlayer={onKickPlayer}
-        onStartGame={onStartGame}
-      />
-
-      <button
-        type="button"
-        className="mode-button leave-button"
-        onClick={onLeaveLobby}
-        disabled={busy}
-      >
-        Leave lobby
-      </button>
-
       {error && (
-        <p className="error" role="alert">
+        <p className="notice is-error" role="alert">
           {error}
         </p>
       )}
-      </main>
-    </>
+
+      <footer className="lobby-actions">
+        {canRunGame ? (
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={onStartGame}
+            disabled={busy || !hubReady || startBlocker !== null}
+          >
+            {startBlocker ?? `Start with ${players.length} players`}
+          </button>
+        ) : (
+          <p className="stage-hint">{playersNeeded ?? `Waiting for ${starterName} to start`}</p>
+        )}
+        <div className="button-row">
+          <button type="button" className="button" onClick={() => setIsRulesOpen(true)}>
+            Rules
+          </button>
+          {!isScreenHosted && (
+            <button type="button" className="button" onClick={() => void copyInviteLink()}>
+              {copyState === "copied"
+                ? "Link copied"
+                : copyState === "failed"
+                  ? "Copy failed"
+                  : "Copy invite link"}
+            </button>
+          )}
+          <button type="button" className="button" onClick={onLeaveLobby} disabled={busy}>
+            Leave
+          </button>
+        </div>
+        {showDebugSpawnButton && (
+          <button type="button" className="button" onClick={onDebugSpawnPlayers} disabled={busy}>
+            Add debug players
+          </button>
+        )}
+      </footer>
+
+      {isRulesOpen && (
+        <RulesSheet
+          variant={rulesDraft?.variant ?? "Standard"}
+          onClose={() => setIsRulesOpen(false)}
+        />
+      )}
+    </main>
   );
 }

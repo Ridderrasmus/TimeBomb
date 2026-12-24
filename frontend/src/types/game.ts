@@ -94,9 +94,12 @@ export interface ActiveGameState {
   recentEffectCue?: RecentEffectCue | null;
   revealedPileTotalsByPlayer?: Record<string, number> | null;
   outcome: GameOutcome;
+  /** Only present once the game is over. */
+  revealedTeams?: Record<string, Team> | null;
 }
 
 export interface LobbyResponse {
+  isScreenHosted?: boolean;
   id: string;
   lobbyCode: string;
   name: string;
@@ -107,6 +110,7 @@ export interface LobbyResponse {
 }
 
 export interface LobbyStateDto {
+  isScreenHosted?: boolean;
   lobbyCode: string;
   name: string;
   state: LobbyStateName;

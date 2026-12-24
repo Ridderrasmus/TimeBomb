@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 
 import { lobbyApi } from "../services/lobbyApi";
 import type { RulesDraft, WireColor } from "../types/game";
+import { savedSeats } from "../utils/device";
 import type { LobbySession } from "./useLobbySession";
 
 export interface GameActions {
@@ -14,7 +15,7 @@ export interface GameActions {
   returnToLobby: () => Promise<void>;
   spawnDebugPlayers: () => Promise<void>;
   revealWire: (targetPlayerId: string) => Promise<void>;
-  submitPendingDecision: () => Promise<void>;
+  resolvePendingDecision: (color: WireColor) => Promise<void>;
   markRoundReady: () => Promise<void>;
   leaveLobby: () => Promise<void>;
 }
@@ -26,13 +27,13 @@ export function useGameActions(session: LobbySession, isDevMode: boolean): GameA
     async (event: FormEvent) => {
       event.preventDefault();
 
-      if (!session.playerName.trim()) {
-        session.setError("Player name is required.");
+      if (session.mode !== "screen" && !session.playerName.trim()) {
+        session.setError("Enter your name first.");
         return;
       }
 
       if (session.mode === "join" && !session.lobbyCode.trim()) {
-        session.setError("Lobby code is required when joining.");
+        session.setError("Enter the lobby code first.");
         return;
       }
 
@@ -41,19 +42,44 @@ export function useGameActions(session: LobbySession, isDevMode: boolean): GameA
 
       try {
         const normalizedPlayerName = session.playerName.trim();
-        const data =
-          session.mode === "create"
-            ? await lobbyApi.createLobby({
-                lobbyName: session.lobbyName.trim() || "New Lobby",
-                playerName: normalizedPlayerName,
-                playerId: session.playerId,
-              })
-            : await lobbyApi.joinLobby(session.lobbyCode.trim(), {
-                playerName: normalizedPlayerName,
-                playerId: session.playerId,
-              });
+        if (session.mode !== "join") {
+          session.setCurrentLobby(
+            await lobbyApi.createLobby({
+              lobbyName: "Time Bomb",
+              playerName: normalizedPlayerName,
+              playerId: session.playerId,
+              asScreen: session.mode === "screen",
+            }),
+          );
+          return;
+        }
 
-        session.setCurrentLobby(data);
+        const lobbyCode = session.lobbyCode.trim();
+        const join = async (playerId: string) => {
+          const lobby = await lobbyApi.joinLobby(lobbyCode, {
+            playerName: normalizedPlayerName,
+            playerId,
+          });
+          savedSeats.set(lobbyCode, { playerId, playerName: normalizedPlayerName });
+          session.setPlayerId(playerId);
+          session.setCurrentLobby(lobby);
+        };
+
+        const seat = savedSeats.get(lobbyCode);
+        if (seat?.playerName.toLowerCase() === normalizedPlayerName.toLowerCase()) {
+          await join(seat.playerId);
+          return;
+        }
+
+        try {
+          await join(session.playerId);
+        } catch (joinError) {
+          // A running game takes no new players, but this device may already have a seat in it.
+          if (!seat) {
+            throw joinError;
+          }
+          await join(seat.playerId);
+        }
       } catch (err) {
         session.setCurrentLobby(null);
         session.setError(
@@ -144,7 +170,7 @@ export function useGameActions(session: LobbySession, isDevMode: boolean): GameA
   );
 
   const startGame = useCallback(async () => {
-    if (!session.currentLobby || !session.isCreator) {
+    if (!session.currentLobby || !session.canRunGame) {
       return;
     }
 
@@ -169,7 +195,7 @@ export function useGameActions(session: LobbySession, isDevMode: boolean): GameA
   }, [session]);
 
   const returnToLobby = useCallback(async () => {
-    if (!session.currentLobby || !session.isCreator) {
+    if (!session.currentLobby || !session.canRunGame) {
       return;
     }
 
@@ -262,14 +288,6 @@ export function useGameActions(session: LobbySession, isDevMode: boolean): GameA
     [session],
   );
 
-  const submitPendingDecision = useCallback(async () => {
-    if (!session.selectedPendingDecisionColor) {
-      return;
-    }
-
-    await resolvePendingDecision(session.selectedPendingDecisionColor);
-  }, [resolvePendingDecision, session.selectedPendingDecisionColor]);
-
   const markRoundReady = useCallback(async () => {
     if (!session.currentLobby) {
       return;
@@ -308,6 +326,8 @@ export function useGameActions(session: LobbySession, isDevMode: boolean): GameA
         // Channel leave is best effort because HTTP leave already completed.
       }
 
+      savedSeats.clear(session.currentLobby.lobbyCode);
+      sessionStorage.removeItem("timebomb.activeLobbyCode");
       session.setCurrentLobby(null);
       session.setLiveLobby(null);
       session.setPrivateState(null);
@@ -329,7 +349,7 @@ export function useGameActions(session: LobbySession, isDevMode: boolean): GameA
     returnToLobby,
     spawnDebugPlayers,
     revealWire,
-    submitPendingDecision,
+    resolvePendingDecision,
     markRoundReady,
     leaveLobby,
   };

@@ -10,6 +10,10 @@ public class GameLobby
     public GameState CurrentState { get; set; } = GameState.Lobby;
     public string LobbyCode { get; set; } = string.Empty;
     public string CreatedByPlayerId { get; set; } = string.Empty;
+    /// <summary>
+    /// True when the creator is a shared screen that runs the lobby without taking a seat.
+    /// </summary>
+    public bool IsScreenHosted { get; set; }
     public TimeBombGame? ActiveGame { get; set; }
     public LobbyRulesSettings Rules { get; set; } = new();
 }

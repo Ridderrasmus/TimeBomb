@@ -3,12 +3,12 @@ import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 
 import { GameHubService } from "../services/gameHubService";
 import { lobbyApi } from "../services/lobbyApi";
+import { generateId } from "../utils/device";
 import type {
   LobbyResponse,
   LobbyStateDto,
   PlayerPrivateStateDto,
   RulesDraft,
-  WireColor,
 } from "../types/game";
 
 const PLAYER_NAME_STORAGE_KEY = "timebomb.playerName";
@@ -16,20 +16,25 @@ const PLAYER_ID_STORAGE_KEY = "timebomb.playerId";
 const ACTIVE_LOBBY_CODE_STORAGE_KEY = "timebomb.activeLobbyCode";
 const isDevMode = import.meta.env.DEV;
 
-const generatePlayerId = () => crypto.randomUUID().replace(/-/g, "");
+export type LobbyMode = "create" | "join" | "screen";
 
-export type LobbyMode = "create" | "join";
+const getJoinCodeFromUrl = () =>
+  new URLSearchParams(window.location.search).get("join")?.trim().toUpperCase() || null;
+
+const getInitialMode = (): LobbyMode =>
+  !getJoinCodeFromUrl() && window.matchMedia("(min-width: 900px) and (pointer: fine)").matches
+    ? "screen"
+    : "join";
 
 export interface LobbySession {
   playerName: string;
   setPlayerName: Dispatch<SetStateAction<string>>;
   playerId: string;
+  setPlayerId: (playerId: string) => void;
   regeneratePlayerId: () => void;
   showGallery: boolean;
   mode: LobbyMode;
   setMode: Dispatch<SetStateAction<LobbyMode>>;
-  lobbyName: string;
-  setLobbyName: Dispatch<SetStateAction<string>>;
   lobbyCode: string;
   setLobbyCode: Dispatch<SetStateAction<string>>;
   busy: boolean;
@@ -45,13 +50,13 @@ export interface LobbySession {
   rulesDraft: RulesDraft | null;
   setRulesDraft: Dispatch<SetStateAction<RulesDraft | null>>;
   hubReady: boolean;
-  selectedPendingDecisionColor: WireColor | null;
-  setSelectedPendingDecisionColor: Dispatch<SetStateAction<WireColor | null>>;
   hubServiceRef: MutableRefObject<GameHubService | null>;
   refreshPrivateState: (targetLobbyCode: string) => Promise<void>;
   activeLobby: LobbyStateDto | null;
   displayedPlayers: LobbyStateDto["players"];
   isCreator: boolean;
+  isScreen: boolean;
+  canRunGame: boolean;
   activeGame: NonNullable<LobbyStateDto["game"]> | null;
   selectedColorCount: number;
   requiredColorCount: number;
@@ -64,41 +69,27 @@ export interface LobbySession {
   activeTurnPlayerName: string;
   isPendingDecisionRequester: boolean;
   pendingDecisionRequesterName: string;
-  effectCue:
-    | NonNullable<NonNullable<LobbyStateDto["game"]>["recentEffectCue"]>
-    | {
-        round: number;
-        turn: number;
-        effect: string;
-        activePlayerId: string;
-        revealedFromPlayerId: string;
-        forcedTargetPlayerId?: string | null;
-        forcedTargetPlayerName?: string | null;
-      }
-    | null;
-  effectActivePlayerName: string | null;
-  effectRevealedFromPlayerName: string | null;
-  effectForcedTargetName: string | null;
-  creatorName: string;
 }
 
 export function useLobbySession(): LobbySession {
   const [playerName, setPlayerName] = useState(
-    () => sessionStorage.getItem(PLAYER_NAME_STORAGE_KEY) ?? "",
+    () =>
+      sessionStorage.getItem(PLAYER_NAME_STORAGE_KEY) ??
+      localStorage.getItem(PLAYER_NAME_STORAGE_KEY) ??
+      "",
   );
-  const [playerId, setPlayerId] = useState(() => {
+  const [playerId, setPlayerIdState] = useState(() => {
     const existing = sessionStorage.getItem(PLAYER_ID_STORAGE_KEY);
     if (existing) {
       return existing;
     }
 
-    const generated = generatePlayerId();
+    const generated = generateId();
     sessionStorage.setItem(PLAYER_ID_STORAGE_KEY, generated);
     return generated;
   });
   const [showGallery, setShowGallery] = useState(false);
-  const [mode, setMode] = useState<LobbyMode>("create");
-  const [lobbyName, setLobbyName] = useState("");
+  const [mode, setMode] = useState<LobbyMode>(getInitialMode);
   const [lobbyCode, setLobbyCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -108,8 +99,6 @@ export function useLobbySession(): LobbySession {
     useState<PlayerPrivateStateDto | null>(null);
   const [rulesDraft, setRulesDraft] = useState<RulesDraft | null>(null);
   const [hubReady, setHubReady] = useState(false);
-  const [selectedPendingDecisionColor, setSelectedPendingDecisionColor] =
-    useState<WireColor | null>(null);
   const hubServiceRef = useRef<GameHubService | null>(null);
   const hasAttemptedAutoRejoinRef = useRef(false);
 
@@ -124,6 +113,9 @@ export function useLobbySession(): LobbySession {
     [];
   const isCreator =
     (activeLobby?.createdByPlayerId ?? currentLobby?.createdByPlayerId) === playerId;
+  const isScreenHosted = !!(activeLobby ?? currentLobby)?.isScreenHosted;
+  const isScreen = isScreenHosted && isCreator;
+  const canRunGame = isCreator || (isScreenHosted && displayedPlayers[0]?.id === playerId);
   const activeGame = activeLobby?.game ?? null;
   const selectedColorCount = rulesDraft?.selectedBombColors?.length ?? 0;
   const requiredColorCount = Math.max(4, displayedPlayers.length);
@@ -165,46 +157,6 @@ export function useLobbySession(): LobbySession {
         (player) => player.id === pendingDecision.requestedByPlayerId,
       )?.name ?? pendingDecision.requestedByPlayerId
     : "active player";
-  const recentEffectWire =
-    activeGame?.revealedWires
-      .slice()
-      .reverse()
-      .find((wire) => wire.effect && wire.effect.trim().length > 0) ?? null;
-  const effectCue =
-    activeGame?.recentEffectCue ??
-    (recentEffectWire?.effect
-      ? {
-          round: recentEffectWire.round,
-          turn: recentEffectWire.turn,
-          effect: recentEffectWire.effect,
-          activePlayerId: recentEffectWire.activePlayerId,
-          revealedFromPlayerId: recentEffectWire.revealedFromPlayerId,
-          forcedTargetPlayerId: recentEffectWire.forcedTargetPlayerId,
-          forcedTargetPlayerName: recentEffectWire.forcedTargetPlayerName,
-        }
-      : null);
-  const effectActivePlayerName = effectCue
-    ? displayedPlayers.find((player) => player.id === effectCue.activePlayerId)
-        ?.name ?? effectCue.activePlayerId
-    : null;
-  const effectRevealedFromPlayerName = effectCue
-    ? displayedPlayers.find((player) => player.id === effectCue.revealedFromPlayerId)
-        ?.name ?? effectCue.revealedFromPlayerId
-    : null;
-  const effectForcedTargetName = effectCue?.forcedTargetPlayerName
-    ? effectCue.forcedTargetPlayerName
-    : effectCue?.forcedTargetPlayerId
-      ? displayedPlayers.find(
-          (player) => player.id === effectCue.forcedTargetPlayerId,
-        )?.name ?? effectCue.forcedTargetPlayerId
-      : null;
-  const creatorName =
-    displayedPlayers.find(
-      (player) =>
-        player.id ===
-        (activeLobby?.createdByPlayerId ?? currentLobby?.createdByPlayerId),
-    )?.name ?? "Unknown";
-
   const refreshPrivateState = useCallback(
     async (targetLobbyCode: string) => {
       const hubService = hubServiceRef.current;
@@ -216,38 +168,39 @@ export function useLobbySession(): LobbySession {
         const state = await hubService.requestPrivateState(targetLobbyCode, playerId);
         setPrivateState(state);
       } catch {
-        setPrivateState(null);
+        // Keep what we have; it is refreshed again after reconnecting.
       }
     },
     [playerId],
   );
 
-  const regeneratePlayerId = useCallback(() => {
-    const nextPlayerId = generatePlayerId();
+  const setPlayerId = useCallback((nextPlayerId: string) => {
     sessionStorage.setItem(PLAYER_ID_STORAGE_KEY, nextPlayerId);
-    setPlayerId(nextPlayerId);
+    setPlayerIdState(nextPlayerId);
   }, []);
+
+  const regeneratePlayerId = useCallback(() => {
+    setPlayerId(generateId());
+  }, [setPlayerId]);
 
   useEffect(() => {
     sessionStorage.setItem(PLAYER_NAME_STORAGE_KEY, playerName);
+    localStorage.setItem(PLAYER_NAME_STORAGE_KEY, playerName);
   }, [playerName]);
 
   useEffect(() => {
     if (currentLobby?.lobbyCode) {
       sessionStorage.setItem(ACTIVE_LOBBY_CODE_STORAGE_KEY, currentLobby.lobbyCode);
-      return;
     }
-
-    sessionStorage.removeItem(ACTIVE_LOBBY_CODE_STORAGE_KEY);
   }, [currentLobby?.lobbyCode]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const joinLobbyCode = params.get("join")?.trim();
+    const joinLobbyCode = getJoinCodeFromUrl();
 
     if (joinLobbyCode) {
       setMode("join");
-      setLobbyCode(joinLobbyCode.toUpperCase());
+      setLobbyCode(joinLobbyCode);
     }
 
     setShowGallery(isDevMode && params.get("mode") === "gallery");
@@ -260,13 +213,9 @@ export function useLobbySession(): LobbySession {
 
     hasAttemptedAutoRejoinRef.current = true;
 
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("join")?.trim()) {
-      return;
-    }
-
     const savedLobbyCode = sessionStorage.getItem(ACTIVE_LOBBY_CODE_STORAGE_KEY)?.trim();
-    if (!savedLobbyCode || !playerName.trim()) {
+    const joinLobbyCode = getJoinCodeFromUrl();
+    if (!savedLobbyCode || (joinLobbyCode && joinLobbyCode !== savedLobbyCode.toUpperCase())) {
       return;
     }
 
@@ -275,13 +224,12 @@ export function useLobbySession(): LobbySession {
 
     void lobbyApi
       .joinLobby(savedLobbyCode, {
-        playerName: playerName.trim(),
+        // The shared screen has no player name.
+        playerName: playerName.trim() || "Screen",
         playerId,
       })
       .then((lobby) => {
         setCurrentLobby(lobby);
-        setMode("join");
-        setLobbyCode(savedLobbyCode.toUpperCase());
       })
       .catch(() => {
         sessionStorage.removeItem(ACTIVE_LOBBY_CODE_STORAGE_KEY);
@@ -307,7 +255,9 @@ export function useLobbySession(): LobbySession {
       .connect(activeLobbyCode, {
         onLobbyStateUpdated: (state) => {
           const stillInLobby = state.players.some((player) => player.id === playerId);
-          if (!stillInLobby) {
+          const isHostScreen = !!state.isScreenHosted && state.createdByPlayerId === playerId;
+          if (!stillInLobby && !isHostScreen) {
+            sessionStorage.removeItem(ACTIVE_LOBBY_CODE_STORAGE_KEY);
             setError("You were removed from the lobby.");
             setCurrentLobby(null);
             setLiveLobby(null);
@@ -318,28 +268,30 @@ export function useLobbySession(): LobbySession {
 
           setLiveLobby(state);
           setError(null);
-          void refreshPrivateState(state.lobbyCode);
+          if (!isHostScreen) {
+            void refreshPrivateState(state.lobbyCode);
+          }
         },
-        onConnectError: () => {
-          setHubReady(false);
-          setError("Unable to connect to game server.");
+        onDisconnected: () => setHubReady(false),
+        onConnected: () => setHubReady(true),
+        onLobbyClosed: () => {
+          sessionStorage.removeItem(ACTIVE_LOBBY_CODE_STORAGE_KEY);
+          setError("This lobby was closed.");
+          setCurrentLobby(null);
         },
-        onReconnectError: () => {
-          setError("Reconnected but failed to rejoin lobby channel.");
-        },
-        onReconnected: async () => {
-          await refreshPrivateState(activeLobbyCode);
-        },
-      })
-      .then(async () => {
-        await refreshPrivateState(activeLobbyCode);
-        setHubReady(true);
-      })
-      .catch(() => {
-        setHubReady(false);
       });
 
+    const checkConnection = () => {
+      if (document.visibilityState === "visible") {
+        void hubService.ensureAlive(activeLobbyCode);
+      }
+    };
+    document.addEventListener("visibilitychange", checkConnection);
+    window.addEventListener("online", checkConnection);
+
     return () => {
+      document.removeEventListener("visibilitychange", checkConnection);
+      window.removeEventListener("online", checkConnection);
       setHubReady(false);
       setLiveLobby(null);
       setPrivateState(null);
@@ -364,29 +316,15 @@ export function useLobbySession(): LobbySession {
     activeLobby?.rules.selectedBombColors,
   ]);
 
-  useEffect(() => {
-    if (!pendingDecision) {
-      setSelectedPendingDecisionColor(null);
-      return;
-    }
-
-    setSelectedPendingDecisionColor((currentSelection) =>
-      currentSelection && pendingDecision.availableColors.includes(currentSelection)
-        ? currentSelection
-        : null,
-    );
-  }, [pendingDecision]);
-
   return {
     playerName,
     setPlayerName,
     playerId,
+    setPlayerId,
     regeneratePlayerId,
     showGallery,
     mode,
     setMode,
-    lobbyName,
-    setLobbyName,
     lobbyCode,
     setLobbyCode,
     busy,
@@ -402,13 +340,13 @@ export function useLobbySession(): LobbySession {
     rulesDraft,
     setRulesDraft,
     hubReady,
-    selectedPendingDecisionColor,
-    setSelectedPendingDecisionColor,
     hubServiceRef,
     refreshPrivateState,
     activeLobby,
     displayedPlayers,
     isCreator,
+    isScreen,
+    canRunGame,
     activeGame,
     selectedColorCount,
     requiredColorCount,
@@ -421,10 +359,5 @@ export function useLobbySession(): LobbySession {
     activeTurnPlayerName,
     isPendingDecisionRequester,
     pendingDecisionRequesterName,
-    effectCue,
-    effectActivePlayerName,
-    effectRevealedFromPlayerName,
-    effectForcedTargetName,
-    creatorName,
   };
 }

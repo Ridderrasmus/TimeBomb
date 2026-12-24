@@ -9,7 +9,8 @@ public sealed record LobbyStateDto(
     string CreatedByPlayerId,
     LobbyRulesDto Rules,
     IReadOnlyList<LobbyPlayerDto> Players,
-    GameRuntimeDto? Game);
+    GameRuntimeDto? Game,
+    bool IsScreenHosted = false);
 
 public sealed record LobbyRulesDto(
     GameVariant Variant,
@@ -43,7 +44,8 @@ public sealed record GameRuntimeDto(
     string? ForcedTargetPlayerNameForNextTurn = null,
     RecentEffectCueDto? RecentEffectCue = null,
     IReadOnlyDictionary<string, int>? RevealedPileTotalsByPlayer = null,
-    string? PreviousActivePlayerId = null);
+    string? PreviousActivePlayerId = null,
+    IReadOnlyDictionary<string, TeamAlignment>? RevealedTeams = null);
 
 public sealed record PendingDecisionDto(
     PendingDecisionType Type,
@@ -117,7 +119,12 @@ public static class LobbyStateMapper
                     forcedTargetPlayerNameForNextTurn,
                     recentEffectCue,
                     revealedPileTotalsByPlayer,
-                    previousActivePlayerId));
+                    previousActivePlayerId,
+                    // Roles stay secret until the game is over.
+                    game.Outcome.IsComplete
+                        ? game.Players.ToDictionary(player => player.Id, player => player.Team)
+                        : null),
+            lobby.IsScreenHosted);
     }
 
     private static IReadOnlyDictionary<string, int> ResolveRevealedPileTotalsByPlayer(TimeBombGame game)

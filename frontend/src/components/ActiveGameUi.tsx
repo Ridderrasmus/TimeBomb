@@ -1,30 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties } from "react";
-import { createPortal } from "react-dom";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useEffect, useState } from "react";
+
 import type {
   ActiveGameState,
   PendingDecision,
   PlayerSummary,
-  RecentEffectCue,
+  RevealedWire,
   RulesDraft,
   Team,
   WireCard,
   WireColor,
 } from "../types/game";
-
-import "./ActiveGameUi.css";
-
-import { PlayerStatusCards } from "./PlayerStatusCards";
-import { RevealedWireHistory } from "./RevealedWireHistory";
-import { TurnStateProminence } from "./TurnStateProminence";
-import { WireVisualCard } from "./WireVisualCard";
+import { vibrate } from "../utils/device";
+import { CutHistory } from "./CutHistory";
+import { HoldToReveal } from "./HoldToReveal";
+import { RoleCard } from "./RoleCard";
+import { RulesSheet } from "./RulesSheet";
+import { Sheet } from "./Sheet";
+import { WireBoard } from "./WireBoard";
+import { WireCardFace } from "./WireCardFace";
 
 export interface ActiveGameUiProps {
   players: PlayerSummary[];
   currentPlayerId: string;
   game: ActiveGameState;
+  shownWires: RevealedWire[];
+  isRevealing: boolean;
   rules: RulesDraft;
   myTeam?: Team | null;
   isMyTurn: boolean;
@@ -38,41 +38,22 @@ export interface ActiveGameUiProps {
   pendingDecision: PendingDecision | null;
   isPendingDecisionRequester: boolean;
   pendingDecisionRequesterName: string;
-  selectedPendingDecisionColor: WireColor | null;
-  onSelectPendingDecisionColor: (color: WireColor) => void;
-  onSubmitPendingDecision: () => void;
+  error?: string | null;
+  onResolvePendingDecision: (color: WireColor) => void;
   onRevealWire: (targetPlayerId: string) => void;
   onMarkRoundReady: () => void;
-  previewAutoRevealTargetId?: string | null;
-  previewAutoRevealToken?: number;
-  effectCue?: RecentEffectCue | null;
-  effectActivePlayerName?: string | null;
-  effectRevealedFromPlayerName?: string | null;
-  effectForcedTargetName?: string | null;
+  onLeaveLobby: () => void;
 }
 
-type ActiveRevealedWire = ActiveGameState["revealedWires"][number];
+type OpenSheet = "menu" | "history" | "rules" | null;
 
-const getRevealedWireIdentity = (wire: ActiveRevealedWire) =>
-  `${wire.round}:${wire.turn}:${wire.activePlayerId}:${wire.revealedFromPlayerId}`;
-
-const dedupeRevealedWires = (wires: ActiveGameState["revealedWires"]) => {
-  if (wires.length < 2) {
-    return wires;
-  }
-
-  const dedupedByIdentity = new Map<string, ActiveRevealedWire>();
-  for (const wire of wires) {
-    dedupedByIdentity.set(getRevealedWireIdentity(wire), wire);
-  }
-
-  return Array.from(dedupedByIdentity.values());
-};
-
+/** One player's private controller, laid out to fit a phone screen without scrolling. */
 export function ActiveGameUi({
   players,
   currentPlayerId,
   game,
+  shownWires,
+  isRevealing,
   rules,
   myTeam,
   isMyTurn,
@@ -86,716 +67,229 @@ export function ActiveGameUi({
   pendingDecision,
   isPendingDecisionRequester,
   pendingDecisionRequesterName,
-  selectedPendingDecisionColor,
-  onSelectPendingDecisionColor,
-  onSubmitPendingDecision,
+  error,
+  onResolvePendingDecision,
   onRevealWire,
   onMarkRoundReady,
-  previewAutoRevealTargetId = null,
-  previewAutoRevealToken = 0,
+  onLeaveLobby,
 }: ActiveGameUiProps) {
-  const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
-  const [isRulesDrawerOpen, setIsRulesDrawerOpen] = useState(false);
-  const [isPortalReady, setIsPortalReady] = useState(false);
-  const [rulesMarkdown, setRulesMarkdown] = useState<string | null>(null);
-  const [rulesMarkdownLoading, setRulesMarkdownLoading] = useState(false);
-  const [rulesMarkdownError, setRulesMarkdownError] = useState<string | null>(null);
-  const [hoveredTargetPlayerId, setHoveredTargetPlayerId] = useState<string | null>(
-    null,
-  );
-  const [clippersPosition, setClippersPosition] = useState<{
-    x: number;
-    y: number;
-  } | null>(null);
-  const [cutDragCue, setCutDragCue] = useState<{
-    id: number;
-    startX: number;
-    startY: number;
-    deltaX: number;
-    deltaY: number;
-  } | null>(null);
-  const [bombPileCue, setBombPileCue] = useState<{
-    id: number;
-    color: WireColor;
-  } | null>(null);
-  const [localHandPhase, setLocalHandPhase] = useState<
-    "idle" | "dealing" | "hiding" | "shuffling" | "stacked"
-  >("idle");
-  const tableBoardRef = useRef<HTMLDivElement | null>(null);
-  const playerCardElementsRef = useRef<Map<string, HTMLLIElement>>(new Map());
-  const processedRevealCountRef = useRef(game.revealedWires.length);
-  const processedPreviewAutoRevealTokenRef = useRef(0);
-  const revealRequestTargetRef = useRef<string | null>(null);
-  const rulesVariantSlug = rules.variant.toLowerCase();
-  const rulesMarkdownPath = `/rules/${rulesVariantSlug}-game-rules.md`;
+  const [openSheet, setOpenSheet] = useState<OpenSheet>(null);
+  const [chosenTargetId, setChosenTargetId] = useState<string | null>(null);
+  const [checkedRound, setCheckedRound] = useState<string | null>(null);
 
-  const isRoundPreparation = game.isRoundPreparation;
-  const canShowPrepHand = isRoundPreparation && visibleHand.length > 0;
-  const allPlayersReadyForRound = players.length > 0 && game.readyPlayerIds.length >= players.length;
-  const currentPlayer = players.find((player) => player.id === currentPlayerId);
-  const hiddenHandPlaceholderCount = Math.max(
-    1,
-    Math.min(currentPlayer?.remainingWireCount ?? 0, 6),
-  );
-  const displayedHandCards: WireCard[] = canShowPrepHand
-    ? visibleHand
-    : Array.from({ length: hiddenHandPlaceholderCount }, () => ({
-        kind: "Defuse",
-        color: null,
-      }));
-  const leftSidePlayers = players.filter((_, index) => index % 2 === 0);
-  const rightSidePlayers = players.filter((_, index) => index % 2 === 1);
-  const activeColorPiles =
-    game.selectedBombColors && game.selectedBombColors.length > 0
-      ? Array.from(new Set(game.selectedBombColors))
-      : rules.selectedBombColors && rules.selectedBombColors.length > 0
-        ? Array.from(new Set(rules.selectedBombColors))
-        : (["Green", "Orange", "Pink", "Yellow", "Blue", "Red"] as WireColor[]);
-  const uniqueRevealedWires = useMemo(
-    () => dedupeRevealedWires(game.revealedWires),
-    [game.revealedWires],
-  );
-  const drawnByColor = activeColorPiles.reduce<Record<WireColor, number>>(
-    (acc, color) => {
-      acc[color] =
-        game.revealedBombsByColor?.[color]
-        ?? uniqueRevealedWires.filter((wire) => wire.card.color === color).length;
-      return acc;
-    },
-    {
-      Green: 0,
-      Orange: 0,
-      Pink: 0,
-      Yellow: 0,
-      Blue: 0,
-      Red: 0,
-    },
-  );
-  const defusePileCount = uniqueRevealedWires.filter(
-    (wire) => wire.card.kind === "Defuse",
-  ).length;
-  const colorPileColumns = activeColorPiles.length <= 4 ? activeColorPiles.length : 3;
-  const compactHandReadyPlayerIds = useMemo(
-    () => {
-      if (isRoundPreparation) {
-        return allPlayersReadyForRound
-          ? players
-              .filter((player) => player.id !== currentPlayerId)
-              .map((player) => player.id)
-          : [];
-      }
-
-      if (canReveal) {
-        return players
-          .filter((player) => player.id !== currentPlayerId)
-          .map((player) => player.id);
-      }
-
-      return [];
-    },
-    [allPlayersReadyForRound, canReveal, currentPlayerId, isRoundPreparation, players],
-  );
-  const showCompactTargetPiles = isRoundPreparation || canReveal;
-
-  const setPlayerCardRef = useCallback(
-    (playerId: string, element: HTMLLIElement | null) => {
-      if (!element) {
-        playerCardElementsRef.current.delete(playerId);
-        return;
-      }
-
-      playerCardElementsRef.current.set(playerId, element);
-    },
-    [],
-  );
-
-  const handlePlayerHover = useCallback(
-    (playerId: string | null) => {
-      if (!canReveal || !playerId || !cuttablePlayerIds.includes(playerId)) {
-        setHoveredTargetPlayerId(null);
-        return;
-      }
-
-      setHoveredTargetPlayerId(playerId);
-    },
-    [canReveal, cuttablePlayerIds],
-  );
-
-  const updateClippersPosition = useCallback(() => {
-    if (
-      !canReveal ||
-      !hoveredTargetPlayerId ||
-      !cuttablePlayerIds.includes(hoveredTargetPlayerId)
-    ) {
-      setClippersPosition(null);
-      return;
-    }
-
-    const boardElement = tableBoardRef.current;
-    const playerElement = playerCardElementsRef.current.get(hoveredTargetPlayerId);
-    if (!boardElement || !playerElement) {
-      setClippersPosition(null);
-      return;
-    }
-
-    const boardRect = boardElement.getBoundingClientRect();
-    const playerRect = playerElement.getBoundingClientRect();
-    setClippersPosition({
-      x: playerRect.right - boardRect.left - 17,
-      y: playerRect.top - boardRect.top + playerRect.height * 0.5 - 14,
-    });
-  }, [canReveal, cuttablePlayerIds, hoveredTargetPlayerId]);
-
-  const triggerCutDragAnimation = useCallback((targetPlayerId: string) => {
-    const boardElement = tableBoardRef.current;
-    const playerElement = playerCardElementsRef.current.get(targetPlayerId);
-    if (!boardElement || !playerElement) {
-      return;
-    }
-
-    const boardRect = boardElement.getBoundingClientRect();
-    const playerRect = playerElement.getBoundingClientRect();
-    const startX = playerRect.left - boardRect.left + Math.min(playerRect.width * 0.3, 64);
-    const startY = playerRect.top - boardRect.top + Math.max(playerRect.height * 0.72, 28);
-    const centerX = boardRect.width * 0.5;
-    const deltaX = (centerX - startX) * 0.46;
-    const deltaY = -26;
-
-    setCutDragCue({
-      id: Date.now() + Math.floor(Math.random() * 1000),
-      startX,
-      startY,
-      deltaX,
-      deltaY,
-    });
-  }, []);
-
-  const handleRevealTargetSelection = useCallback(
-    (targetPlayerId: string) => {
-      if (
-        !canReveal ||
-        busy ||
-        !hubReady ||
-        !cuttablePlayerIds.includes(targetPlayerId) ||
-        revealRequestTargetRef.current === targetPlayerId
-      ) {
-        return;
-      }
-
-      revealRequestTargetRef.current = targetPlayerId;
-      triggerCutDragAnimation(targetPlayerId);
-      const result: unknown = onRevealWire(targetPlayerId);
-      if (result instanceof Promise) {
-        result.finally(() => {
-          revealRequestTargetRef.current = null;
-        });
-      } else {
-        revealRequestTargetRef.current = null;
-      }
-    },
-    [busy, canReveal, cuttablePlayerIds, hubReady, onRevealWire, triggerCutDragAnimation],
-  );
+  const cutsLeft = game.roundTurnLimit - game.turnsTakenInRound;
+  const roundKey = `${game.gameId}:${game.currentRound}`;
+  const hasCheckedHand = checkedRound === roundKey;
+  const isPreparation = game.isRoundPreparation;
+  const isMyCut = isMyTurn && !isPreparation && !pendingDecision;
+  const shouldAlert = isMyCut && !isRevealing;
+  const chosenTarget = canReveal
+    ? players.find(
+        (player) => player.id === chosenTargetId && cuttablePlayerIds.includes(player.id),
+      )
+    : undefined;
+  const forcedName =
+    game.forcedTargetPlayerIdForNextTurn === currentPlayerId
+      ? "you"
+      : game.forcedTargetPlayerNameForNextTurn;
+  const notReady = players.filter((player) => !game.readyPlayerIds.includes(player.id));
 
   useEffect(() => {
-    if (!isRoundPreparation) {
-      setLocalHandPhase("stacked");
-      return;
+    if (shouldAlert) {
+      vibrate([60, 60, 60]);
     }
+  }, [shouldAlert]);
 
-    if (!canShowPrepHand) {
-      setLocalHandPhase("idle");
-      return;
+  const cutChosenTarget = () => {
+    if (chosenTarget) {
+      onRevealWire(chosenTarget.id);
+      setChosenTargetId(null);
     }
-
-    if (!allPlayersReadyForRound) {
-      setLocalHandPhase("dealing");
-      return;
-    }
-
-    setLocalHandPhase("hiding");
-    const hideTimeoutId = window.setTimeout(() => {
-      setLocalHandPhase("shuffling");
-    }, 560);
-    const shuffleTimeoutId = window.setTimeout(() => {
-      setLocalHandPhase("stacked");
-    }, 1820);
-
-    return () => {
-      window.clearTimeout(hideTimeoutId);
-      window.clearTimeout(shuffleTimeoutId);
-    };
-  }, [
-    allPlayersReadyForRound,
-    canShowPrepHand,
-    game.currentRound,
-    isRoundPreparation,
-    visibleHand.length,
-  ]);
-
-  useEffect(() => {
-    setIsPortalReady(true);
-  }, []);
-
-  useEffect(() => {
-    setRulesMarkdown(null);
-    setRulesMarkdownError(null);
-  }, [rulesVariantSlug]);
-
-  const sideDrawerControls = (
-    <>
-      {!isRulesDrawerOpen && (
-        <button
-          type="button"
-          className="mode-button side-drawer-toggle left"
-          onClick={() => setIsRulesDrawerOpen(true)}
-        >
-          Game rules
-        </button>
-      )}
-      {isRulesDrawerOpen && (
-        <aside className="side-drawer-panel left is-open" aria-label="Game rules">
-          <div className="result side-drawer-content">
-            <button
-              type="button"
-              className="mode-button side-drawer-close"
-              onClick={() => setIsRulesDrawerOpen(false)}
-            >
-              Close
-            </button>
-            <div className="rules-markdown" aria-label="Rules markdown">
-              {rulesMarkdownLoading ? (
-                "Loading rules markdown…"
-              ) : rulesMarkdownError ? (
-                rulesMarkdownError
-              ) : (
-                <Markdown remarkPlugins={[remarkGfm]}>{rulesMarkdown ?? ""}</Markdown>
-              )}
-            </div>
-          </div>
-        </aside>
-      )}
-
-      {!isHistoryDrawerOpen && (
-        <button
-          type="button"
-          className="mode-button side-drawer-toggle right"
-          onClick={() => setIsHistoryDrawerOpen(true)}
-        >
-          Card history
-        </button>
-      )}
-      {isHistoryDrawerOpen && (
-        <aside className="side-drawer-panel right is-open" aria-label="Card history">
-          <div className="result side-drawer-content">
-            <button
-              type="button"
-              className="mode-button side-drawer-close"
-              onClick={() => setIsHistoryDrawerOpen(false)}
-            >
-              Close
-            </button>
-            <RevealedWireHistory wires={uniqueRevealedWires} players={players} />
-          </div>
-        </aside>
-      )}
-    </>
-  );
-
-  useEffect(() => {
-    if (!isRulesDrawerOpen) {
-      return;
-    }
-
-    const controller = new AbortController();
-    setRulesMarkdownLoading(true);
-    setRulesMarkdownError(null);
-
-    fetch(rulesMarkdownPath, { cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error("Unable to load rules document.");
-        }
-
-        return response.text();
-      })
-      .then((markdownText) => {
-        setRulesMarkdown(markdownText);
-      })
-      .catch((loadError) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-
-        setRulesMarkdownError(
-          loadError instanceof Error
-            ? loadError.message
-            : "Unable to load rules document.",
-        );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setRulesMarkdownLoading(false);
-        }
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [isRulesDrawerOpen, rulesMarkdownPath]);
-
-  useEffect(() => {
-    if (!canReveal) {
-      setHoveredTargetPlayerId(null);
-      revealRequestTargetRef.current = null;
-    }
-  }, [canReveal]);
-
-  useEffect(() => {
-    revealRequestTargetRef.current = null;
-  }, [uniqueRevealedWires.length]);
-
-  useEffect(() => {
-    updateClippersPosition();
-  }, [players, updateClippersPosition]);
-
-  useEffect(() => {
-    if (!clippersPosition) {
-      return;
-    }
-
-    const handleViewportChange = () => {
-      updateClippersPosition();
-    };
-
-    window.addEventListener("resize", handleViewportChange);
-    window.addEventListener("scroll", handleViewportChange, true);
-    return () => {
-      window.removeEventListener("resize", handleViewportChange);
-      window.removeEventListener("scroll", handleViewportChange, true);
-    };
-  }, [clippersPosition, updateClippersPosition]);
-
-  useEffect(() => {
-    const revealCount = uniqueRevealedWires.length;
-    if (revealCount <= processedRevealCountRef.current) {
-      processedRevealCountRef.current = revealCount;
-      return;
-    }
-
-    processedRevealCountRef.current = revealCount;
-    const latestReveal = uniqueRevealedWires[revealCount - 1];
-    if (latestReveal.card.kind !== "Bomb" || !latestReveal.card.color) {
-      return;
-    }
-
-    const cueId = Date.now() + revealCount;
-    setBombPileCue({
-      id: cueId,
-      color: latestReveal.card.color,
-    });
-
-    const timeoutId = window.setTimeout(() => {
-      setBombPileCue((currentCue) =>
-        currentCue?.id === cueId ? null : currentCue,
-      );
-    }, 1450);
-
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-  }, [uniqueRevealedWires]);
-
-  useEffect(() => {
-    if (previewAutoRevealToken <= 0) {
-      processedPreviewAutoRevealTokenRef.current = 0;
-      return;
-    }
-
-    if (!previewAutoRevealTargetId) {
-      return;
-    }
-
-    if (processedPreviewAutoRevealTokenRef.current === previewAutoRevealToken) {
-      return;
-    }
-
-    processedPreviewAutoRevealTokenRef.current = previewAutoRevealToken;
-    handleRevealTargetSelection(previewAutoRevealTargetId);
-  }, [handleRevealTargetSelection, previewAutoRevealTargetId, previewAutoRevealToken]);
+  };
 
   return (
-    <>
-      <TurnStateProminence
-        isMyTurn={isMyTurn}
-        round={game.currentRound}
-        maxRounds={game.maxRounds}
-        turnsTakenInRound={game.turnsTakenInRound}
-        roundTurnLimit={game.roundTurnLimit}
-        activePlayerName={activePlayerName}
-        isRoundPreparation={game.isRoundPreparation}
-        myTeam={myTeam}
+    <main className={`controller${shouldAlert ? " is-my-turn" : ""}`} aria-label="Game">
+      <header className="controller-bar">
+        <span>
+          Round {game.currentRound} of {game.maxRounds}
+        </span>
+        <span>
+          {isPreparation
+            ? `${game.roundTurnLimit} cuts this round`
+            : `${cutsLeft} ${cutsLeft === 1 ? "cut" : "cuts"} left`}
+        </span>
+        <button type="button" className="button button-quiet" onClick={() => setOpenSheet("menu")}>
+          Menu
+        </button>
+      </header>
+
+      <WireBoard
+        colors={game.selectedBombColors ?? []}
+        shownWires={shownWires}
+        defusedColors={game.defusedColors}
+        defusersNeeded={players.length}
+        variant={game.variant}
       />
 
-      <section className="result players-panel">
-        <p>
-          <strong>Players ({players.length}):</strong>
+      {!hubReady && (
+        <p className="notice" role="status">
+          Connection lost. Reconnecting…
         </p>
-        <div
-          className="table-board-layout"
-          aria-label="Game table layout"
-          ref={tableBoardRef}
-        >
-          <div className="table-side-column table-side-column-left">
-            <PlayerStatusCards
-              players={leftSidePlayers}
-              currentPlayerId={currentPlayerId}
-              forcedTargetPlayerId={game.forcedTargetPlayerIdForNextTurn}
-              showWireCounts={true}
-              compactHandAnimation={{
-                enabled: showCompactTargetPiles,
-                readyPlayerIds: compactHandReadyPlayerIds,
-              }}
-              circularLayout={false}
-              onPlayerClick={handleRevealTargetSelection}
-              onPlayerHover={handlePlayerHover}
-              onPlayerCardRef={setPlayerCardRef}
-              clickablePlayerIds={canReveal ? cuttablePlayerIds : []}
-            />
-          </div>
-
-          <div className="table-pile-center" aria-label="Card piles">
-            <div
-              className="table-color-piles"
-              style={{ "--pile-columns": colorPileColumns } as CSSProperties}
-            >
-              {activeColorPiles.map((color) => {
-                const isDefused = game.defusedColors.includes(color);
-                return (
-                  <div
-                    key={color}
-                    className={`table-pile-card table-pile-${color.toLowerCase()}${bombPileCue?.color === color ? " is-bomb-reveal-highlight" : ""}`}
-                    title={`${color} pile: ${drawnByColor[color]} cards revealed`}
-                    aria-label={`${color} pile, ${drawnByColor[color]} cards revealed`}
-                  >
-                    {rules.variant === "Evolution" && (
-                      <span
-                        className={`table-pile-evolution-state${isDefused ? " is-defused" : ""}`}
-                        title={
-                          isDefused
-                            ? `${color} is currently defused`
-                            : `${color} is not defused`
-                        }
-                        aria-label={
-                          isDefused
-                            ? `${color} is currently defused`
-                            : `${color} is not defused`
-                        }
-                      >
-                        {isDefused ? "✓" : "○"}
-                      </span>
-                    )}
-                    <span className="table-pile-count">{drawnByColor[color]}</span>
-                    {bombPileCue?.color === color && (
-                      <span
-                        key={`plus-${bombPileCue.id}`}
-                        className="table-pile-plus-one"
-                        aria-hidden="true"
-                      >
-                        +1
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div
-              className="table-pile-card table-pile-defuse"
-              title={`Defuse pile: ${defusePileCount} defuse cards revealed`}
-              aria-label={`Defuse pile, ${defusePileCount} defuse cards revealed`}
-            >
-              <span className="table-pile-count">{defusePileCount}</span>
-            </div>
-          </div>
-
-          <div className="table-side-column table-side-column-right">
-            <PlayerStatusCards
-              players={rightSidePlayers}
-              currentPlayerId={currentPlayerId}
-              forcedTargetPlayerId={game.forcedTargetPlayerIdForNextTurn}
-              showWireCounts={true}
-              compactHandAnimation={{
-                enabled: showCompactTargetPiles,
-                readyPlayerIds: compactHandReadyPlayerIds,
-              }}
-              circularLayout={false}
-              onPlayerClick={handleRevealTargetSelection}
-              onPlayerHover={handlePlayerHover}
-              onPlayerCardRef={setPlayerCardRef}
-              clickablePlayerIds={canReveal ? cuttablePlayerIds : []}
-            />
-          </div>
-          {cutDragCue && (
-            <div
-              key={`cut-drag-${cutDragCue.id}`}
-              className="table-cut-drag-card"
-              style={
-                {
-                  "--cut-start-x": `${cutDragCue.startX}px`,
-                  "--cut-start-y": `${cutDragCue.startY}px`,
-                  "--cut-dx": `${cutDragCue.deltaX}px`,
-                  "--cut-dy": `${cutDragCue.deltaY}px`,
-                } as CSSProperties
-              }
-              aria-hidden="true"
-              onAnimationEnd={() => {
-                setCutDragCue((currentCue) =>
-                  currentCue?.id === cutDragCue.id ? null : currentCue,
-                );
-              }}
-            />
-          )}
-          {canReveal && clippersPosition && (
-            <div
-              className="table-hover-clippers"
-              style={
-                {
-                  "--clipper-x": `${clippersPosition.x}px`,
-                  "--clipper-y": `${clippersPosition.y}px`,
-                } as CSSProperties
-              }
-              aria-hidden="true"
-            >
-              ✂
-            </div>
-          )}
-        </div>
-
-        {!pendingDecision && !game.isRoundPreparation && (
-          <p className="subtle table-action-hint">
-            {cuttablePlayerIds.length > 0
-              ? "Click a highlighted player card to cut a wire."
-              : "No valid targets available right now."}
-          </p>
-        )}
-
-        <div className="table-hand-popup" role="region" aria-label="Your hand">
-          <div className="result prep-panel table-hand-popup-card">
-            <p>
-              <strong>
-                {canShowPrepHand
-                  ? "Your current hand (before shuffle):"
-                  : "Your hand (hidden during turn phase):"}
-              </strong>
-            </p>
-            <ul
-              className={`wire-hand-fan hand-phase-${localHandPhase}${allPlayersReadyForRound ? " is-round-ready" : ""}`}
-            >
-              {displayedHandCards.map((card, index) => (
-                <li
-                  key={`${card.kind}-${card.color ?? "none"}-${index}`}
-                  className="wire-hand-card-item"
-                  style={{ "--fan-index": index } as CSSProperties}
-                >
-                  <WireVisualCard
-                    kind={card.kind}
-                    color={card.color}
-                    subtitle={canShowPrepHand ? `Card ${index + 1}` : undefined}
-                    hiddenBack={
-                      !canShowPrepHand
-                      || localHandPhase === "hiding"
-                      || localHandPhase === "shuffling"
-                      || localHandPhase === "stacked"
-                    }
-                  />
-                </li>
-              ))}
-            </ul>
-
-            {canShowPrepHand && (
-              <button
-                type="button"
-                className="submit-button"
-                disabled={busy || !hubReady || isReadyForRound}
-                onClick={onMarkRoundReady}
-              >
-                {isReadyForRound ? "Ready submitted" : "I'm ready"}
-              </button>
-            )}
-            <p className="subtle">
-              {isRoundPreparation
-                ? "Hands are hidden and shuffled only after everyone is ready."
-                : "Hand box stays visible while turns play, with cards kept face-down."}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {pendingDecision && (
-        <div className="decision-overlay" role="presentation">
-          <section
-            className="result decision-panel"
-            aria-live="assertive"
-            aria-label="Pending decision"
-          >
-            <p className="decision-kicker">Pending decision</p>
-            <p>
-              <strong>
-                {pendingDecision.type === "AssignDefuseColor"
-                  ? "Choose a color to defuse"
-                  : "Choose a defused color to reactivate"}
-              </strong>
-            </p>
-            <p className="subtle">
-              {isPendingDecisionRequester
-                ? "Select one color and confirm your choice."
-                : `Waiting for ${pendingDecisionRequesterName} to confirm.`}
-            </p>
-            <div className="action-row decision-color-row">
-              {pendingDecision.availableColors.map((color) => {
-                const isSelected = selectedPendingDecisionColor === color;
-
-                return (
-                  <button
-                    key={color}
-                    type="button"
-                    className={`mode-button decision-color-option${isSelected ? " decision-color-selected active" : ""}`}
-                    disabled={busy || !isPendingDecisionRequester}
-                    onClick={() => onSelectPendingDecisionColor(color)}
-                  >
-                    {color}
-                  </button>
-                );
-              })}
-            </div>
-            {isPendingDecisionRequester ? (
-              <>
-                <p className="subtle decision-selection-status">
-                  {selectedPendingDecisionColor
-                    ? `Selected: ${selectedPendingDecisionColor}`
-                    : "No color selected yet."}
-                </p>
-                <button
-                  type="button"
-                  className="submit-button decision-submit"
-                  disabled={busy || !selectedPendingDecisionColor}
-                  onClick={onSubmitPendingDecision}
-                >
-                  {busy
-                    ? "Submitting..."
-                    : selectedPendingDecisionColor
-                      ? `Confirm ${selectedPendingDecisionColor}`
-                      : "Confirm selection"}
-                </button>
-              </>
-            ) : null}
-          </section>
-        </div>
+      )}
+      {error && (
+        <p className="notice is-error" role="alert">
+          {error}
+        </p>
       )}
 
-      {isPortalReady
-        ? createPortal(sideDrawerControls, document.body)
-        : sideDrawerControls}
-    </>
+      {isPreparation ? (
+        <section className="stage" aria-label="Check your wires">
+          <h1>{isReadyForRound ? "Waiting for the others" : "Check your wires"}</h1>
+          <HoldToReveal
+            className="hand-reveal"
+            label="Press and hold to look"
+            onRevealed={() => setCheckedRound(roundKey)}
+          >
+            <span className="hand">
+              {visibleHand.map((card, index) => (
+                <WireCardFace key={index} card={card} />
+              ))}
+            </span>
+            {myTeam && <RoleCard team={myTeam} />}
+          </HoldToReveal>
+          {isReadyForRound ? (
+            <p className="stage-hint">
+              Still checking: {notReady.map((player) => player.name).join(", ")}
+            </p>
+          ) : (
+            <>
+              <p className="stage-hint">
+                Remember them. They get shuffled once everyone is ready.
+              </p>
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={busy || !hubReady || !hasCheckedHand}
+                onClick={onMarkRoundReady}
+              >
+                Ready
+              </button>
+            </>
+          )}
+        </section>
+      ) : pendingDecision ? (
+        <section className="stage" aria-label="Choose a colour">
+          <h1>
+            {!isPendingDecisionRequester
+              ? `${pendingDecisionRequesterName} is choosing a colour`
+              : pendingDecision.type === "AssignDefuseColor"
+                ? "Choose a colour to defuse"
+                : "Choose a colour to reactivate"}
+          </h1>
+          {isPendingDecisionRequester && (
+            <div className="target-list">
+              {pendingDecision.availableColors.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className={`target wire-${color.toLowerCase()}`}
+                  disabled={busy || !hubReady}
+                  onClick={() => onResolvePendingDecision(color)}
+                >
+                  <span className="target-name">{color}</span>
+                  <span className="cut-history-swatch" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : (
+        <section className="stage" aria-label="Cut a wire">
+          <h1>
+            {forcedName
+              ? `${isMyTurn ? "You" : activePlayerName} must cut ${forcedName}`
+              : isMyTurn
+                ? "Whose wire do you cut?"
+                : `${activePlayerName} is choosing`}
+          </h1>
+          <div className="target-list">
+            {players
+              .filter((player) => player.id !== currentPlayerId)
+              .map((player) => (
+                <button
+                  key={player.id}
+                  type="button"
+                  className="target"
+                  aria-pressed={chosenTarget?.id === player.id}
+                  disabled={!isMyTurn || !cuttablePlayerIds.includes(player.id)}
+                  onClick={() => setChosenTargetId(player.id)}
+                >
+                  <span className="target-name">{player.name}</span>
+                  <WireStubs count={player.remainingWireCount} />
+                </button>
+              ))}
+          </div>
+          {isMyTurn && (
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={!chosenTarget || !hubReady || busy}
+              onClick={cutChosenTarget}
+            >
+              {chosenTarget ? `Cut ${chosenTarget.name}'s wire` : "Pick a player"}
+            </button>
+          )}
+        </section>
+      )}
+
+      {!isPreparation && myTeam && (
+        <HoldToReveal className="role-reveal" label="Hold to see your role">
+          <RoleCard team={myTeam} />
+        </HoldToReveal>
+      )}
+
+      {openSheet === "menu" && (
+        <Sheet title="Menu" onClose={() => setOpenSheet(null)}>
+          <div className="menu-actions">
+            <button type="button" className="button" onClick={() => setOpenSheet("history")}>
+              Wires cut so far
+            </button>
+            <button type="button" className="button" onClick={() => setOpenSheet("rules")}>
+              Rules
+            </button>
+            <button
+              type="button"
+              className="button button-danger"
+              disabled={busy}
+              onClick={() => {
+                if (window.confirm("Leave the game? The others can't finish it without you.")) {
+                  onLeaveLobby();
+                }
+              }}
+            >
+              Leave game
+            </button>
+          </div>
+        </Sheet>
+      )}
+      {openSheet === "history" && (
+        <Sheet title="Wires cut so far" onClose={() => setOpenSheet(null)}>
+          <CutHistory wires={shownWires} players={players} />
+        </Sheet>
+      )}
+      {openSheet === "rules" && (
+        <RulesSheet variant={rules.variant} onClose={() => setOpenSheet(null)} />
+      )}
+    </main>
+  );
+}
+
+export function WireStubs({ count }: { count: number }) {
+  return (
+    <span className="wire-stubs" role="img" aria-label={`${count} wires left`}>
+      {Array.from({ length: count }, (_, index) => (
+        <i key={index} />
+      ))}
+    </span>
   );
 }
