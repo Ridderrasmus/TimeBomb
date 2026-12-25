@@ -1,0 +1,280 @@
+/* Read from a sofa: sizes scale with the screen, not with the text. */
+.big-lobby {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5vw;
+  min-height: 100dvh;
+  padding: 4vh 5vw;
+}
+
+.join-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2vh;
+  width: min(36vw, 62vh);
+}
+
+.join-panel .wordmark {
+  font-size: min(8vw, 13vh);
+}
+
+.qr {
+  width: min(100%, 44vh);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.qr path {
+  fill: #000;
+}
+
+.join-help {
+  font-size: max(1.1rem, min(1.6vw, 2.6vh));
+}
+
+.big-code {
+  font-family: var(--display);
+  font-size: min(6vw, 9vh);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.1em;
+}
+
+.big-seats {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.8vh;
+  min-width: 0;
+}
+
+.big-seats h2 {
+  font-size: min(3.6vw, 6vh);
+}
+
+.big-seats .seat-list {
+  grid-template-columns: 1fr 1fr;
+  gap: 1.2vh 1vw;
+}
+
+.big-seats .seat {
+  min-height: max(48px, 7vh);
+  padding-left: 1.2vw;
+}
+
+.big-seats .seat-name {
+  font-size: max(1.3rem, min(2.2vw, 4vh));
+}
+
+.seat.is-empty {
+  border: 2px dashed var(--casing-edge);
+  background: none;
+}
+
+.big-seats .lobby-actions {
+  margin-top: 0;
+}
+
+.big-game {
+  display: grid;
+  grid-template:
+    "headline headline" auto
+    "clock board" 1fr
+    "players players" auto
+    "footer footer" auto / minmax(0, 32vw) minmax(0, 1fr);
+  gap: 2.5vh 4vw;
+  height: 100dvh;
+  min-height: 560px;
+  padding: 3.5vh 4vw 1.5vh;
+}
+
+.big-headline {
+  grid-area: headline;
+}
+
+.big-headline h1 {
+  overflow: hidden;
+  font-size: min(5.4vw, 10vh);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.big-clock {
+  display: flex;
+  grid-area: clock;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5vh;
+  min-height: 0;
+}
+
+.big-clock p {
+  display: flex;
+  gap: 1.5vw;
+  font-size: max(1.1rem, min(1.9vw, 3.4vh));
+}
+
+.midnight-clock {
+  flex: 0 1 auto;
+  width: 100%;
+  min-height: 0;
+  max-height: 46vh;
+}
+
+.clock-rim { fill: var(--casing-edge); }
+.clock-face { fill: var(--manila); }
+.clock-elapsed { fill: var(--alarm); opacity: 0.32; }
+.clock-mark { stroke: var(--ink); stroke-width: 2; }
+.clock-mark.is-round { stroke-width: 5; }
+.clock-mark.is-midnight { stroke: var(--alarm); stroke-width: 9; }
+.clock-hand { transform-origin: 100px 100px; transition: transform 700ms cubic-bezier(0.4, 1.6, 0.6, 1); }
+.clock-hand path,
+.clock-pin { fill: var(--ink); }
+
+.big-game .wire-board {
+  grid-area: board;
+  align-content: space-evenly;
+  gap: 1vh;
+  padding: 2.5vh 2.5vw;
+  border-radius: 20px;
+}
+
+.big-game .defuser-row,
+.big-game .wire-track {
+  font-size: max(1.1rem, min(2vw, 3.4vh));
+}
+
+.big-game .wire-track {
+  grid-template-columns: 5em 1fr;
+}
+
+.big-game .defuser-sockets {
+  gap: 0.8vw;
+}
+
+.big-game .defuser-sockets i {
+  width: 4vh;
+  height: 4vh;
+  border-width: 4px;
+}
+
+.big-game .wire-tracks {
+  gap: 0.6vh;
+}
+
+.big-game .wire-track-line {
+  height: 5vh;
+}
+
+.big-game .wire-track-line::before {
+  height: 1vh;
+  border-radius: 1vh;
+}
+
+.big-game .wire-track-line i {
+  width: 3.4vh;
+  height: 3.4vh;
+  border-width: 4px;
+}
+
+.big-game .wire-track-line .is-detonator {
+  width: 4.4vh;
+  height: 4.4vh;
+  border-radius: 8px;
+}
+
+.big-players {
+  display: grid;
+  grid-area: players;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 1vw;
+}
+
+.big-players li {
+  display: grid;
+  gap: 0.8vh;
+  align-content: center;
+  min-height: 12vh;
+  padding: 1.2vh 1.2vw;
+  border-radius: 10px;
+  background: var(--casing);
+  font-size: max(1rem, min(1.5vw, 2.6vh));
+}
+
+.big-players strong {
+  overflow: hidden;
+  font-size: max(1.15rem, min(2vw, 3.6vh));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.big-players .is-active {
+  background: var(--lamp);
+  color: var(--ink);
+}
+
+.big-players .is-ready {
+  background: var(--manila);
+  color: var(--ink);
+}
+
+.big-footer {
+  display: flex;
+  grid-area: footer;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted-text);
+}
+
+.victory.is-screen {
+  max-width: 78rem;
+  gap: 5vh;
+}
+
+.victory.is-screen h1 {
+  font-size: min(12vw, 22vh);
+}
+
+.victory.is-screen header p {
+  font-size: min(2.6vw, 4.6vh);
+}
+
+.victory.is-screen .role-reveal-list {
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 1vw;
+}
+
+.victory.is-screen .role-reveal-list li {
+  flex-direction: column;
+  gap: 0.6vh;
+  padding: 3vh 0.5vw;
+  font-size: max(1.1rem, min(1.8vw, 3.4vh));
+}
+
+.victory.is-screen .role-reveal-list strong {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.victory.is-screen .lobby-actions {
+  width: 24rem;
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+/* A big screen opened on something narrow still has to work. */
+@media (max-width: 760px) {
+  .big-lobby { grid-template-columns: 1fr; }
+  .join-panel { width: 100%; }
+  .qr { width: 60vw; }
+  .big-code { font-size: 3rem; }
+  .big-game { display: flex; flex-direction: column; height: auto; }
+  .big-players { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
+  .victory.is-screen .role-reveal-list { grid-auto-flow: row; }
+}

@@ -50,7 +50,10 @@
 - Keep rule enforcement in `LobbyStore`/`TimeBombGame`; controllers and hub methods should validate inputs and delegate to store/game logic.
 - When adding or changing backend/API game logic in `TimeBomb.Server`, add or update corresponding tests in `TimeBomb.Server.Tests` (unit or integration, matching the touched behavior).
 - Preserve enum name parity between backend (`TimeBomb.Server/Classes/GameModels.cs`) and frontend (`frontend/src/types/game.ts`), since enum values are serialized as strings.
+- A lobby can be screen-hosted (`GameLobby.IsScreenHosted`): its creator is a shared display without a seat, and the first player may also start games. The display must only render public state.
+- `useRevealSequence` holds each cut wire on stage before the UI moves on. Render counts from `shownWires`, not `game.revealedWires`, so the board never spoils a reveal.
+- Phones play over plain `http://` on a local network, where secure-context APIs (`crypto.randomUUID`, clipboard, wake lock) are missing. Use the helpers in `frontend/src/utils/device.ts`.
 - Preserve lobby constraints already encoded in `LobbyStore`: 4-6 players to start, creator-only operations (start/kick/update rules/return to lobby), and dev/QA-only debug player spawning.
-- Follow existing session persistence behavior in `useLobbySession`: `playerName`, `playerId`, and active lobby code are stored in `sessionStorage`; leaving a lobby regenerates player ID.
+- Follow existing session persistence behavior in `useLobbySession`: `playerName`, `playerId`, and active lobby code are stored in `sessionStorage`; leaving a lobby regenerates player ID. The seat per lobby is also kept in `localStorage` so a closed tab can rejoin.
 - `LobbyStore` methods return cloned lobby snapshots (`CloneLobby`) instead of exposing internal mutable lobby instances; keep this pattern when adding state-changing operations.
 - When adding UI/component functionality, add or update a `frontend/src/TestGallery.tsx` visualization path so the behavior can be quickly verified in gallery mode during development.

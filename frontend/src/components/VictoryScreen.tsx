@@ -1,112 +1,108 @@
-import type { Team } from "../types/game";
+import type { GameOutcome, PlayerSummary, Team } from "../types/game";
 
 export interface VictoryScreenProps {
-  lobbyName: string;
   winner?: Team | null;
-  outcomeReason: "None" | "BombExploded" | "DefuseObjectiveComplete" | "RoundLimitReached";
+  outcomeReason: GameOutcome["reason"];
   myTeam?: Team | null;
-  canPlayAgain: boolean;
-  canReturnToLobby: boolean;
+  isScreen: boolean;
+  players: PlayerSummary[];
+  teams?: Record<string, Team> | null;
+  canRunGame: boolean;
   hubReady: boolean;
   busy: boolean;
+  error?: string | null;
   onPlayAgain: () => void;
   onReturnToLobby: () => void;
   onLeaveLobby: () => void;
 }
 
-const OUTCOME_REASON_COPY: Record<VictoryScreenProps["outcomeReason"], string> = {
-  None: "The game has concluded.",
-  BombExploded: "A bomb wire detonated and ended the mission.",
-  DefuseObjectiveComplete: "All required defuse objectives were completed.",
-  RoundLimitReached: "The round limit was reached before defusing all objectives.",
+const OUTCOME_COPY: Record<GameOutcome["reason"], string> = {
+  None: "The game is over.",
+  BombExploded: "The bomb went off.",
+  DefuseObjectiveComplete: "Every defuser was found in time.",
+  RoundLimitReached: "The clock struck midnight.",
 };
 
 export function VictoryScreen({
-  lobbyName,
   winner,
   outcomeReason,
   myTeam,
-  canPlayAgain,
-  canReturnToLobby,
+  isScreen,
+  players,
+  teams,
+  canRunGame,
   hubReady,
   busy,
+  error,
   onPlayAgain,
   onReturnToLobby,
   onLeaveLobby,
 }: VictoryScreenProps) {
-  const resolvedWinner =
-    outcomeReason === "DefuseObjectiveComplete"
-      ? "Sherlock"
-      : outcomeReason === "BombExploded" || outcomeReason === "RoundLimitReached"
-        ? "Moriarty"
-        : winner ?? null;
-  const hasWinner = !!resolvedWinner;
-  const isMyTeamWinner = hasWinner && myTeam === resolvedWinner;
+  const title =
+    isScreen || !myTeam || !winner
+      ? winner
+        ? `${winner} wins`
+        : "Game over"
+      : myTeam === winner
+        ? "You won"
+        : "You lost";
 
   return (
-    <main className="card game-screen-card victory-screen-card" aria-label="Victory screen">
-      <header className="game-screen-header">
-        <div className="game-screen-title-group">
-          <h1>{lobbyName}</h1>
-          <p className="subtle">Match complete</p>
-        </div>
-
-        <button
-          type="button"
-          className="mode-button leave-button"
-          onClick={onLeaveLobby}
-          disabled={busy}
-        >
-          Leave lobby
-        </button>
+    <main
+      className={`victory${isScreen ? " is-screen" : ""} is-${winner?.toLowerCase() ?? "none"}`}
+      aria-label="Result"
+    >
+      <header aria-live="polite">
+        <h1>{title}</h1>
+        <p>{OUTCOME_COPY[outcomeReason]}</p>
       </header>
 
-      <section className="result victory-panel" aria-live="polite">
-        <p className="victory-kicker">Final result</p>
-        <h2 className="victory-title">
-          {hasWinner ? `${resolvedWinner} Team Wins` : "No Winning Team"}
-        </h2>
-        <p className="victory-subtitle">
-          {hasWinner
-            ? isMyTeamWinner
-              ? "Your team won this round."
-              : myTeam
-                ? "Your team was defeated this round."
-                : "A winner has been declared."
-            : "No winner was recorded for this game."}
+      {teams && (
+        <ul className="role-reveal-list" aria-label="Who was who">
+          {players.map((player) => (
+            <li key={player.id} className={`is-${teams[player.id]?.toLowerCase()}`}>
+              <strong>{player.name}</strong>
+              <span>{teams[player.id]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {error && (
+        <p className="notice is-error" role="alert">
+          {error}
         </p>
+      )}
 
-        <p className="victory-reason">{OUTCOME_REASON_COPY[outcomeReason]}</p>
-
-        <div className="victory-actions">
-          {canReturnToLobby && (
+      <footer className="lobby-actions">
+        {canRunGame ? (
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={onPlayAgain}
+            disabled={busy || !hubReady}
+          >
+            Play again
+          </button>
+        ) : (
+          <p className="stage-hint">Waiting for the next game</p>
+        )}
+        <div className="button-row">
+          {canRunGame && (
             <button
               type="button"
-              className="mode-button"
+              className="button"
               onClick={onReturnToLobby}
               disabled={busy || !hubReady}
             >
               Back to lobby
             </button>
           )}
-          {canPlayAgain && (
-            <button
-              type="button"
-              className="submit-button"
-              onClick={onPlayAgain}
-              disabled={busy || !hubReady}
-            >
-              {busy ? "Starting..." : "Play again"}
-            </button>
-          )}
+          <button type="button" className="button" onClick={onLeaveLobby} disabled={busy}>
+            {isScreen ? "Close game" : "Leave"}
+          </button>
         </div>
-
-        {!canReturnToLobby && (
-          <p className="subtle victory-host-wait">
-            Waiting for lobby host to return everyone to the lobby.
-          </p>
-        )}
-      </section>
+      </footer>
     </main>
   );
 }

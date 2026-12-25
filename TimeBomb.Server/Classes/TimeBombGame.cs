@@ -5,6 +5,7 @@ public class TimeBombGame
     private readonly Random _random;
     private readonly HashSet<WireColor> _selectedBombColors;
     private readonly HashSet<string> _readyPlayerIds = [];
+    private int? _finalRoundTurnLimit;
 
     public string Id { get; } = Guid.NewGuid().ToString();
     public GameVariant Variant { get; }
@@ -57,8 +58,14 @@ public class TimeBombGame
             throw new ArgumentOutOfRangeException(nameof(round));
         }
 
-        if (Variant == GameVariant.Evolution && round == 4)
+        if (Variant == GameVariant.Evolution && round == MaxRounds)
         {
+            // Orange wires are counted once, when the final round begins.
+            if (_finalRoundTurnLimit.HasValue)
+            {
+                return _finalRoundTurnLimit.Value;
+            }
+
             var revealedOrange = RevealedBombsByColor[WireColor.Orange];
             return Math.Max(0, Players.Count - revealedOrange);
         }
@@ -125,6 +132,13 @@ public class TimeBombGame
         }
 
         FinalizeTurnFlow(revealed.Card, targetIndex);
+
+        // A round that ends on a red wire is dealt again before the next target is drawn.
+        if (revealed.Card.Color == WireColor.Red && !Outcome.IsComplete)
+        {
+            ApplyRedEffect();
+            revealed = RevealedWires[^1];
+        }
 
         return new GameActionResult
         {
@@ -248,7 +262,8 @@ public class TimeBombGame
         {
             RevealedDefuseWireCount++;
 
-            if (Variant != GameVariant.Evolution)
+            // The last defuse wire wins at once, so there is nothing left to choose.
+            if (Variant != GameVariant.Evolution || RevealedDefuseWireCount >= Players.Count)
             {
                 return null;
             }
@@ -278,7 +293,7 @@ public class TimeBombGame
             return null;
         }
 
-        if (color == WireColor.Blue && DefusedColors.Count > 0)
+        if (color == WireColor.Blue && DefusedColors.Count > 0 && !Explodes(color))
         {
             return new PendingDecision
             {
@@ -287,11 +302,6 @@ public class TimeBombGame
                 RevealedWireIndex = RevealedWires.Count - 1,
                 AvailableColors = DefusedColors.ToList()
             };
-        }
-
-        if (color == WireColor.Red)
-        {
-            ApplyRedEffect();
         }
 
         return null;
@@ -312,7 +322,8 @@ public class TimeBombGame
         }
 
         var candidates = Players
-            .Where(player => player.HasCards)
+            // The next player cannot cut their own wire, so they cannot be the forced target.
+            .Where(player => player.HasCards && player.Id != GetActivePlayerId())
             .ToList();
 
         if (candidates.Count > 0)
@@ -478,25 +489,10 @@ public class TimeBombGame
 
         if (latestCard.Kind == WireKind.Bomb)
         {
-            var color = latestCard.Color!.Value;
-
-            if (Variant == GameVariant.Evolution && color == WireColor.Pink)
+            if (Explodes(latestCard.Color!.Value))
             {
-                var previous = RevealedWires.Count >= 2 ? RevealedWires[^2].Card : null;
-                if (previous?.Kind == WireKind.Bomb && previous.Color == WireColor.Pink)
-                {
-                    SetMoriartyWin(WinReason.BombExploded);
-                    return;
-                }
-            }
-
-            if (!IsColorExplosionBlocked(color))
-            {
-                if (RevealedBombsByColor[color] >= GetExplosionThreshold(color))
-                {
-                    SetMoriartyWin(WinReason.BombExploded);
-                    return;
-                }
+                SetMoriartyWin(WinReason.BombExploded);
+                return;
             }
         }
 
@@ -505,6 +501,25 @@ public class TimeBombGame
             Outcome.Winner = TeamAlignment.Sherlock;
             Outcome.Reason = WinReason.DefuseObjectiveComplete;
         }
+    }
+
+    /// <summary>
+    /// Whether the latest revealed wire, a bomb wire of this color, sets off the bomb.
+    /// </summary>
+    private bool Explodes(WireColor color)
+    {
+        if (Variant == GameVariant.Evolution && color == WireColor.Pink && RevealedWires.Count >= 2)
+        {
+            // Two pink wires in a row explode, even when pink is defused.
+            var previous = RevealedWires[^2].Card;
+            if (previous.Kind == WireKind.Bomb && previous.Color == WireColor.Pink)
+            {
+                return true;
+            }
+        }
+
+        return !IsColorExplosionBlocked(color)
+            && RevealedBombsByColor[color] >= GetExplosionThreshold(color);
     }
 
     private bool IsColorExplosionBlocked(WireColor color)
@@ -547,6 +562,11 @@ public class TimeBombGame
 
         CurrentRound++;
         TurnsTakenInRound = 0;
+        if (CurrentRound == MaxRounds)
+        {
+            _finalRoundTurnLimit = GetRoundTurnLimit(CurrentRound);
+        }
+
         RedealForRound(CurrentRound);
         BeginRoundPreparation();
 

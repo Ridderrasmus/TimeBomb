@@ -46,12 +46,14 @@ namespace TimeBomb.Server.Controllers
         [HttpPost]
         public ActionResult<LobbyResponse> Create([FromBody] CreateLobbyRequest request)
         {
-            if (string.IsNullOrWhiteSpace(request.PlayerName))
+            if (!request.AsScreen && string.IsNullOrWhiteSpace(request.PlayerName))
             {
                 return ValidationProblem("Player name is required.");
             }
 
-            var lobby = _lobbyStore.Create(request.LobbyName ?? "New Lobby", request.PlayerName, request.PlayerId);
+            var lobby = request.AsScreen
+                ? _lobbyStore.CreateScreenHosted(request.LobbyName ?? "New Lobby", request.PlayerId)
+                : _lobbyStore.Create(request.LobbyName ?? "New Lobby", request.PlayerName!, request.PlayerId);
             return CreatedAtAction(nameof(GetByCode), new { lobbyCode = lobby.LobbyCode }, ToLobbyResponse(lobby));
         }
 
@@ -242,10 +244,11 @@ namespace TimeBomb.Server.Controllers
                 lobby.CreatedByPlayerId,
                 lobby.CurrentState,
                 new LobbyRulesResponse(lobby.Rules.Variant, lobby.Rules.RandomizeCardColors, lobby.Rules.SelectedBombColors),
-                lobby.Players.Select(player => new PlayerResponse(player.Id, player.Name)).ToList());
+                lobby.Players.Select(player => new PlayerResponse(player.Id, player.Name)).ToList(),
+                lobby.IsScreenHosted);
         }
 
-        public sealed record CreateLobbyRequest(string? LobbyName, string PlayerName, string? PlayerId);
+        public sealed record CreateLobbyRequest(string? LobbyName, string? PlayerName, string? PlayerId, bool AsScreen = false);
         public sealed record JoinLobbyRequest(string PlayerName, string? PlayerId);
         public sealed record LeaveLobbyRequest(string PlayerId);
         public sealed record KickPlayerRequest(string RequesterPlayerId, string TargetPlayerId);
@@ -254,6 +257,6 @@ namespace TimeBomb.Server.Controllers
         public sealed record LobbySummaryResponse(string LobbyCode, string Name, GameState State, int PlayerCount);
         public sealed record PlayerResponse(string Id, string Name);
         public sealed record LobbyRulesResponse(GameVariant Variant, bool RandomizeCardColors, IReadOnlyList<WireColor>? SelectedBombColors);
-        public sealed record LobbyResponse(string Id, string LobbyCode, string Name, string CreatedByPlayerId, GameState State, LobbyRulesResponse Rules, IReadOnlyList<PlayerResponse> Players);
+        public sealed record LobbyResponse(string Id, string LobbyCode, string Name, string CreatedByPlayerId, GameState State, LobbyRulesResponse Rules, IReadOnlyList<PlayerResponse> Players, bool IsScreenHosted);
     }
 }

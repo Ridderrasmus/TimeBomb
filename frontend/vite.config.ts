@@ -5,6 +5,8 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
+    // Lets phones on the same network open the dev server.
+    host: true,
     proxy: {
       // Proxy API calls to the app service
       '/api': {

@@ -1,9 +1,14 @@
 import { Suspense, lazy } from "react";
 
 import "./App.css";
-import { GameScreen } from "./components/GameScreen";
-import { LobbySetupForm } from "./components/LobbySetupForm";
+import "./game.css";
+import "./bigScreen.css";
+import { ActiveGameUi } from "./components/ActiveGameUi";
+import { BigScreenGame } from "./components/BigScreenGame";
+import { BigScreenLobby } from "./components/BigScreenLobby";
 import { LobbyScreen } from "./components/LobbyScreen";
+import { LobbySetupForm } from "./components/LobbySetupForm";
+import { RevealOverlay } from "./components/RevealOverlay";
 import { VictoryScreen } from "./components/VictoryScreen";
 import {
   AppSessionProvider,
@@ -11,9 +16,12 @@ import {
   useAppSessionActions,
   useAppSessionState,
 } from "./context/AppSessionContext";
+import { useRevealSequence } from "./hooks/useRevealSequence";
+import { useWakeLock } from "./hooks/useWakeLock";
+import { getDetonationCount } from "./utils/wireRules";
 import {
   selectActiveGameUiProps,
-  selectGameScreenProps,
+  selectBigScreenGameProps,
   selectLobbyScreenProps,
   selectVictoryScreenProps,
 } from "./selectors/appSelectors";
@@ -26,69 +34,74 @@ function AppContent() {
   const session = useAppSessionState();
   const actions = useAppSessionActions();
   const isDevMode = useAppDevMode();
+  const game = session.activeGame;
+  const { cue, shownWires, dismiss } = useRevealSequence(game);
+  useWakeLock(!!session.currentLobby);
 
-  if (session.currentLobby) {
-    const activeGameUiProps = selectActiveGameUiProps(session, actions);
-    const victoryScreenProps = selectVictoryScreenProps(session, actions);
-    const lobbyState = session.activeLobby?.state ?? session.currentLobby.state;
-
-    if (victoryScreenProps) {
-      return (
-        <div className="app">
-          <VictoryScreen {...victoryScreenProps} />
-        </div>
-      );
-    }
-
-    if (lobbyState === "InProgress" && activeGameUiProps) {
-      const gameScreenProps = selectGameScreenProps(
-        session,
-        actions,
-        activeGameUiProps,
-      );
-
-      return (
-        <div className="app">
-          <GameScreen {...gameScreenProps} />
-        </div>
-      );
-    }
-
-    const lobbyScreenProps = selectLobbyScreenProps(session, actions, isDevMode);
+  if (session.currentLobby && game) {
+    const cueColor = cue?.wire.card.color;
+    const isShowingResult = game.outcome.isComplete && !cue;
 
     return (
-      <div className="app">
-        <LobbyScreen {...lobbyScreenProps} />
-      </div>
+      <>
+        {isShowingResult ? (
+          <VictoryScreen {...selectVictoryScreenProps(session, actions, game)} />
+        ) : session.isScreen ? (
+          <BigScreenGame {...selectBigScreenGameProps(session, actions, game, shownWires)} />
+        ) : (
+          <ActiveGameUi
+            {...selectActiveGameUiProps(session, actions, game, shownWires, cue !== null)}
+          />
+        )}
+        {cue && (
+          <RevealOverlay
+            key={cue.key}
+            cue={cue}
+            players={session.displayedPlayers}
+            colorCount={
+              game.revealedWires.filter(
+                (wire) => wire.card.kind === "Bomb" && wire.card.color === cueColor,
+              ).length
+            }
+            detonationCount={cueColor ? getDetonationCount(cueColor, game.variant) : 4}
+            variant={game.variant}
+            currentPlayerId={session.isScreen ? undefined : session.playerId}
+            onDismiss={dismiss}
+          />
+        )}
+      </>
+    );
+  }
+
+  if (session.currentLobby) {
+    const lobbyScreenProps = selectLobbyScreenProps(session, actions, isDevMode);
+    return session.isScreen ? (
+      <BigScreenLobby {...lobbyScreenProps} />
+    ) : (
+      <LobbyScreen {...lobbyScreenProps} />
     );
   }
 
   if (isDevMode && session.showGallery) {
     return (
-      <Suspense fallback={<div className="app" />}>
+      <Suspense fallback={null}>
         <DevTestGallery />
       </Suspense>
     );
   }
 
   return (
-    <div className="app">
-      <LobbySetupForm
-        playerName={session.playerName}
-        lobbyName={session.lobbyName}
-        lobbyCode={session.lobbyCode}
-        mode={session.mode}
-        busy={session.busy}
-        error={session.error}
-        onSubmit={(event) => {
-          void actions.submit(event);
-        }}
-        onPlayerNameChange={session.setPlayerName}
-        onLobbyNameChange={session.setLobbyName}
-        onLobbyCodeChange={session.setLobbyCode}
-        onModeChange={session.setMode}
-      />
-    </div>
+    <LobbySetupForm
+      playerName={session.playerName}
+      lobbyCode={session.lobbyCode}
+      mode={session.mode}
+      busy={session.busy}
+      error={session.error}
+      onSubmit={(event) => void actions.submit(event)}
+      onPlayerNameChange={session.setPlayerName}
+      onLobbyCodeChange={session.setLobbyCode}
+      onModeChange={session.setMode}
+    />
   );
 }
 

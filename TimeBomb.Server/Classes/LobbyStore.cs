@@ -54,6 +54,23 @@ public class LobbyStore
         }
     }
 
+    public GameLobby CreateScreenHosted(string lobbyName, string? screenId = null)
+    {
+        lock (_gate)
+        {
+            var lobby = new GameLobby
+            {
+                Name = string.IsNullOrWhiteSpace(lobbyName) ? "New Lobby" : lobbyName.Trim(),
+                LobbyCode = GenerateUniqueLobbyCode(),
+                CreatedByPlayerId = string.IsNullOrWhiteSpace(screenId) ? Guid.NewGuid().ToString("N") : screenId,
+                IsScreenHosted = true
+            };
+
+            _lobbiesByCode[lobby.LobbyCode] = lobby;
+            return CloneLobby(lobby);
+        }
+    }
+
     public bool TryJoin(string lobbyCode, string playerName, string? playerId, out GameLobby? updatedLobby, out string? error)
     {
         lock (_gate)
@@ -70,6 +87,13 @@ public class LobbyStore
             var normalizedPlayerId = string.IsNullOrWhiteSpace(playerId)
                 ? Guid.NewGuid().ToString("N")
                 : playerId;
+
+            if (IsHostScreen(lobby, normalizedPlayerId))
+            {
+                // The shared screen is reconnecting. It never takes a seat.
+                updatedLobby = CloneLobby(lobby);
+                return true;
+            }
 
             var existingById = lobby.Players.FirstOrDefault(player => player.Id == normalizedPlayerId);
             if (existingById is not null)
@@ -179,6 +203,12 @@ public class LobbyStore
                 return false;
             }
 
+            if (IsHostScreen(lobby, playerId))
+            {
+                _lobbiesByCode.Remove(lobbyCode);
+                return true;
+            }
+
             var removed = lobby.Players.RemoveAll(player => player.Id == playerId);
             if (removed == 0)
             {
@@ -186,7 +216,7 @@ public class LobbyStore
                 return false;
             }
 
-            if (lobby.Players.Count == 0)
+            if (lobby.Players.Count == 0 && !lobby.IsScreenHosted)
             {
                 _lobbiesByCode.Remove(lobbyCode);
                 return true;
@@ -281,7 +311,7 @@ public class LobbyStore
                 return false;
             }
 
-            if (!string.IsNullOrWhiteSpace(requesterPlayerId) && requesterPlayerId != lobby.CreatedByPlayerId)
+            if (!string.IsNullOrWhiteSpace(requesterPlayerId) && !CanRunGame(lobby, requesterPlayerId))
             {
                 error = "Only the lobby creator can start the game.";
                 return false;
@@ -373,6 +403,21 @@ public class LobbyStore
         }
     }
 
+    private static bool IsHostScreen(GameLobby lobby, string playerId)
+    {
+        return lobby.IsScreenHosted && lobby.CreatedByPlayerId == playerId;
+    }
+
+    /// <summary>
+    /// In a screen-hosted lobby the first player can also start games,
+    /// so nobody has to walk over to the shared screen.
+    /// </summary>
+    private static bool CanRunGame(GameLobby lobby, string playerId)
+    {
+        return lobby.CreatedByPlayerId == playerId
+            || (lobby.IsScreenHosted && lobby.Players.FirstOrDefault()?.Id == playerId);
+    }
+
     private static bool ValidateSelectedBombColorsForStart(GameLobby lobby, out string? error)
     {
         error = null;
@@ -410,7 +455,7 @@ public class LobbyStore
                 return false;
             }
 
-            if (lobby.CreatedByPlayerId != requesterPlayerId)
+            if (!CanRunGame(lobby, requesterPlayerId))
             {
                 error = "Only the lobby creator can move the game back to lobby.";
                 return false;
@@ -621,6 +666,7 @@ public class LobbyStore
             LobbyCode = lobby.LobbyCode,
             CreatedByPlayerId = lobby.CreatedByPlayerId,
             CurrentState = lobby.CurrentState,
+            IsScreenHosted = lobby.IsScreenHosted,
             ActiveGame = lobby.ActiveGame,
             Rules = new LobbyRulesSettings
             {
